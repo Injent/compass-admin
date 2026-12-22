@@ -7,6 +7,13 @@ import SemesterStartButton from '../components/SemesterStartButton.vue'
 const filters = [
   ['all', 'Все'], ['valid', 'Проверенные'], ['invalid', 'С ошибками'], ['deleted', 'Удалённые'],
 ]
+const columns = [
+  { key: 'name', label: 'Имя файла' },
+  { key: 'modifiedTimeMillis', label: 'Дата изменения' },
+  { key: 'createdTimeMillis', label: 'Дата создания' },
+]
+const fileNameCollator = new Intl.Collator('ru', { numeric: true, sensitivity: 'base' })
+const sort = ref({ key: 'createdTimeMillis', ascending: false })
 const params = new URLSearchParams(location.search)
 const filter = ref(filters.some(([value]) => value === params.get('f')) ? params.get('f') : 'all')
 const search = ref('')
@@ -56,40 +63,25 @@ watch(processing, active => {
   else hideProcessingTimer = setTimeout(() => { showProcessing.value = false }, 1500)
 }, { immediate: true })
 
-function formatDate(value) {
-  if (!value) return ''
-  const date = new Date(value)
-  if (isNaN(date.getTime())) return value
-
-  const now = new Date()
-  const isToday = date.toDateString() === now.toDateString()
-
-  const yesterday = new Date(now)
-  yesterday.setDate(now.getDate() - 1)
-  const isYesterday = date.toDateString() === yesterday.toDateString()
-
-  const hours = String(date.getHours()).padStart(2, '0')
-  const minutes = String(date.getMinutes()).padStart(2, '0')
-  const time = `${hours}:${minutes}`
-
-  if (isToday) return time
-  if (isYesterday) return `вчера, ${time}`
-
-  const monthAbbrs = ['янв.', 'фев.', 'мар.', 'апр.', 'мая', 'июн.', 'июл.', 'авг.', 'сент.', 'окт.', 'нояб.', 'дек.']
-  const day = date.getDate()
-  const month = monthAbbrs[date.getMonth()]
-
-  if (date.getFullYear() === now.getFullYear()) {
-    return `${day} ${month} ${time}`
-  }
-  return `${day} ${month} ${date.getFullYear()} г.`
-}
-
 const files = computed(() => {
   const query = search.value.trim().toLocaleLowerCase('ru')
-  return query ? state.value.files.filter(file => file.name.toLocaleLowerCase('ru').includes(query)) : state.value.files
+  const { key, ascending } = sort.value
+  const matches = query
+    ? state.value.files.filter(file => file.name.toLocaleLowerCase('ru').includes(query))
+    : [...state.value.files]
+  return matches.sort((first, second) => {
+    const order = key === 'name'
+      ? fileNameCollator.compare(first.name, second.name)
+      : first[key] - second[key]
+    return ascending ? order : -order
+  })
 })
 const selectableCount = computed(() => files.value.filter(file => file.status !== 'EMPTY').length)
+
+function sortBy(key) {
+  const ascending = key === sort.value.key ? !sort.value.ascending : key === 'name'
+  sort.value = { key, ascending }
+}
 
 async function load() {
   loading.value = true
@@ -128,8 +120,12 @@ async function upload(event) {
   const body = new FormData()
   for (const file of event.target.files) body.append('files', file)
   try {
-    state.value = await api(`/api/schedule/upload?f=${filter.value}`, { method: 'POST', body })
-    error.value = state.value.upload?.error || state.value.error || ''
+    const previousState = state.value
+    const result = await api(`/api/schedule/upload?f=${filter.value}`, { method: 'POST', body })
+    if (state.value === previousState) {
+      state.value = result
+      error.value = result.upload?.error || result.error || ''
+    }
   } catch (cause) {
     error.value = cause.message
   } finally {
@@ -285,13 +281,27 @@ onBeforeUnmount(() => { clearTimeout(hideProcessingTimer); events?.close(); appr
           <m3e-linear-progress-indicator v-else mode="query" aria-label="Обработка файлов" />
         </div>
         <div v-if="error" class="message error-message"><m3e-icon name="error" />{{ error }}</div>
-        <div class="table-heading schedule-grid"><span /><b>Имя файла</b><b>Дата изменения</b><b>Дата создания</b><span /></div>
+        <div class="table-heading schedule-grid schedule-heading">
+          <span />
+          <button
+            v-for="{ key, label } in columns"
+            :key="key"
+            class="schedule-sort-button"
+            type="button"
+            :aria-label="sort.key === key ? `${label}, по ${sort.ascending ? 'возрастанию' : 'убыванию'}` : label"
+            @click="sortBy(key)"
+          >
+            {{ label }}
+            <m3e-icon v-if="sort.key === key" :name="sort.ascending ? 'arrow_upward' : 'arrow_downward'" aria-hidden="true" />
+          </button>
+          <span />
+        </div>
         <m3e-divider />
         <div v-if="loading" class="empty-state"><m3e-circular-progress-indicator indeterminate /></div>
-        <VirtualList v-else-if="files.length" :items="files" :item-height="48" class="page-virtual-list">
+        <VirtualList v-else-if="files.length" :items="files" :item-height="48" class="page-virtual-list schedule-files">
           <template #default="{ item: file }">
             <m3e-list-action
-              class="virtual-action"
+              class="virtual-action schedule-file-action"
               :selected.attr="(deleteMode ? selected.has(file.fileId) : activeFileId === file.fileId) ? '' : null"
               :aria-current="!deleteMode && activeFileId === file.fileId ? 'true' : null"
               @click="openFile(file)"
@@ -304,7 +314,7 @@ onBeforeUnmount(() => { clearTimeout(hideProcessingTimer); events?.close(); appr
                   <span class="file-name-content">{{ file.name }}<small v-if="file.supportingText">{{ file.supportingText }}</small></span>
                   <span v-if="file.hasChanges" class="file-change-dot" role="img" aria-label="Изменён после последнего подтверждения" title="Изменён после последнего подтверждения" />
                 </span>
-                <span>{{ formatDate(file.modifiedTime) }}</span><span>{{ formatDate(file.createdTime) }}</span>
+                <span>{{ file.modifiedTime }}</span><span>{{ file.createdTime }}</span>
                 <m3e-checkbox
                   v-if="deleteMode && file.status !== 'EMPTY'"
                   :aria-label="`Выбрать: ${file.name}`"
@@ -361,6 +371,32 @@ onBeforeUnmount(() => { clearTimeout(hideProcessingTimer); events?.close(); appr
 </template>
 
 <style scoped>
+.schedule-pane { --schedule-row-padding: 16px; }
+.schedule-heading {
+  overflow: hidden;
+  padding-inline: var(--schedule-row-padding);
+}
+.schedule-heading, .schedule-files { scrollbar-gutter: stable; }
+.schedule-file-action {
+  --m3e-list-item-leading-space: var(--schedule-row-padding);
+  --m3e-list-item-trailing-space: var(--schedule-row-padding);
+}
+.schedule-sort-button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  align-self: stretch;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-weight: 700;
+  text-align: start;
+  cursor: pointer;
+}
+.schedule-sort-button m3e-icon { --m3e-icon-size: 1em; flex: none; }
+.schedule-sort-button:focus-visible { outline-offset: -2px; }
 .schedule-approval-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
 @media (max-width: 700px) { .schedule-filter-row { flex-wrap: wrap; } }
 .approval-advanced {
