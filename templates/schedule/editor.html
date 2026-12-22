@@ -1,47 +1,41 @@
+<#ftl output_format="HTML">
 <!DOCTYPE html>
-<html>
+<html lang="ru">
 <head>
-  <title>${file.name} - Редактор</title>
+  <title>${file.name} — Редактор расписания</title>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/css/index.css">
-  <style>
-    body, html {
-      margin: 0;
-      padding: 0;
-      width: 100%;
-      height: 100%;
-      overflow: hidden;
-      background-color: var(--md-sys-color-background, #f9f0ef);
-      font-family: 'Roboto', sans-serif;
-    }
-    .w-full { width: 100%; }
-    .h-full { height: 100%; }
-    .border-none { border: none; }
-    .block { display: block; }
-  </style>
+  <link rel="stylesheet" href="/static/vue/editor.css">
+  <script type="module" src="/static/vue/editor.js"></script>
 </head>
 <body>
-
-  <iframe
-    src="https://docs.google.com/spreadsheets/d/${file.fileId}/edit"
-    class="w-full h-full border-none block"
-    allow="autoplay">
-  </iframe>
-
-  <div class="m3-snackbar-container">
-    <div id="editor-snackbar">
-      <#include "/schedule/status_snackbar.html">
+  <main id="editor" class="workbook-editor" data-file-id="${file.fileId}">
+    <header class="editor-header">
+      <div class="editor-title">
+        <a href="/schedule">Расписание</a>
+        <h1>${file.name}</h1>
+      </div>
+      <div class="editor-actions">
+        <button id="editor-edit" type="button" disabled>Изменить ячейку</button>
+        <button id="editor-save" type="button" disabled>Сохранить</button>
+      </div>
+    </header>
+    <div class="editor-info">
+      <div id="editor-snackbar" role="status">
+        <#include "/schedule/status_snackbar.html">
+      </div>
+      <span id="editor-progress" role="status">Загрузка файла…</span>
+      <span id="editor-error" role="alert" hidden></span>
+      <button id="editor-reload" type="button" hidden>Загрузить заново</button>
     </div>
-  </div>
-
-  <script>
-    const statusEvents = new EventSource('/schedule/status/sse/${file.fileId?js_string}');
-    statusEvents.addEventListener('StatusUpdate', event => {
-      document.getElementById('editor-snackbar').innerHTML = event.data;
-    });
-  </script>
-
+    <section id="editor-annotation" class="editor-annotation" aria-live="polite" hidden>
+      <strong id="editor-annotation-cell"></strong>
+      <div id="editor-note" class="editor-note" hidden></div>
+      <div id="editor-validation-error" class="editor-validation-error" hidden></div>
+    </section>
+    <div id="editor-grid" class="editor-grid" tabindex="0" aria-label="Ячейки расписания"></div>
+    <nav id="editor-sheets" class="editor-sheets" aria-label="Листы файла" hidden></nav>
+    <noscript>Для редактирования расписания включите JavaScript.</noscript>
+  </main>
 </body>
 </html>

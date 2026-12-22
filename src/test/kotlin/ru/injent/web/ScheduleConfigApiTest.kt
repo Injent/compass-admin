@@ -41,7 +41,7 @@ class ScheduleConfigApiTest {
             application {
                 install(ContentNegotiation) { json() }
                 val auth = AuthService(AppConfig(GigaChatConfig("", "", 0, ""), CompassApiConfig("", "service-key"), listOf(Access(Access.Role.SUPERUSER, "admin", "password"))))
-                installAuthGuard(auth, "callback-key", "service-key")
+                installAuthGuard(auth, "service-key")
                 routing { authPage(auth); finSupportPage(service) }
             }
             val browser = createClient { followRedirects = false }

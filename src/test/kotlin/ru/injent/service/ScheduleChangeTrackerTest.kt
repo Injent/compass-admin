@@ -1,11 +1,13 @@
 package ru.injent.service
 
-import com.google.api.services.sheets.v4.model.*
+import org.apache.poi.ss.usermodel.FillPatternType
+import org.apache.poi.ss.util.CellRangeAddress
+import org.apache.poi.xssf.usermodel.XSSFWorkbook
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.SchemaUtils
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import ru.injent.database.ScheduleFileApprovalsTable
-import ru.injent.service.google.scheduleFingerprint
+import ru.injent.service.workbook.scheduleFingerprint
 import java.nio.file.Files
 import kotlin.test.*
 
@@ -36,19 +38,20 @@ class ScheduleChangeTrackerTest {
 
     @Test
     fun `fingerprint ignores validation decoration but detects schedule edits`() {
-        val cell = CellData().setUserEnteredValue(ExtendedValue().setStringValue("Математика"))
-        val sheet = Sheet().setProperties(SheetProperties().setTitle("Расписание"))
-            .setData(listOf(GridData().setRowData(listOf(RowData().setValues(listOf(cell))))))
-        val spreadsheet = Spreadsheet().setSheets(listOf(sheet))
-        val original = spreadsheet.scheduleFingerprint("file.xlsx")
-        cell.setNote("Проверено").setUserEnteredFormat(CellFormat().setBackgroundColor(Color().setRed(1f)))
-        assertEquals(original, spreadsheet.scheduleFingerprint("file.xlsx"))
-        cell.userEnteredValue.stringValue = "Физика"
-        assertNotEquals(original, spreadsheet.scheduleFingerprint("file.xlsx"))
-        cell.userEnteredValue.stringValue = "Математика"
-        assertEquals(original, spreadsheet.scheduleFingerprint("file.xlsx"))
-        assertNotEquals(original, spreadsheet.scheduleFingerprint("renamed.xlsx"))
-        sheet.setMerges(listOf(GridRange().setStartRowIndex(0).setEndRowIndex(2)))
-        assertNotEquals(original, spreadsheet.scheduleFingerprint("file.xlsx"))
+        XSSFWorkbook().use { workbook ->
+            val sheet = workbook.createSheet("Расписание")
+            val cell = sheet.createRow(0).createCell(0)
+            cell.setCellValue("Математика")
+            val original = workbook.scheduleFingerprint("file.xlsx")
+            cell.cellStyle = workbook.createCellStyle().apply { fillPattern = FillPatternType.SOLID_FOREGROUND }
+            assertEquals(original, workbook.scheduleFingerprint("file.xlsx"))
+            cell.setCellValue("Физика")
+            assertNotEquals(original, workbook.scheduleFingerprint("file.xlsx"))
+            cell.setCellValue("Математика")
+            assertEquals(original, workbook.scheduleFingerprint("file.xlsx"))
+            assertNotEquals(original, workbook.scheduleFingerprint("renamed.xlsx"))
+            sheet.addMergedRegion(CellRangeAddress(0, 1, 0, 0))
+            assertNotEquals(original, workbook.scheduleFingerprint("file.xlsx"))
+        }
     }
 }

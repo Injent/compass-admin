@@ -13,10 +13,13 @@ export default defineConfig({
     outDir: '../static/vue',
     emptyOutDir: true,
     rollupOptions: {
-      input: 'src/main.js',
+      input: {
+        app: 'src/main.js',
+        editor: 'src/editor.js',
+      },
       output: {
-        entryFileNames: 'app.js',
-        assetFileNames: 'app.css',
+        entryFileNames: '[name].js',
+        assetFileNames: '[name][extname]',
       },
     },
   },

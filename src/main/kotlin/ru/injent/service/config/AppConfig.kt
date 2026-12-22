@@ -11,8 +11,6 @@ data class AppConfig(
     val compassApiConfig: CompassApiConfig,
     @SerialName("access")
     val access: List<Access>,
-    @SerialName("google-callback-api-key")
-    val googleCallbackApiKey: String = "gcb_eb4bb3edc86f4b8095fdf84e13ee991aff5356ccc88b4820a036a5b45cfddcdcdbc39e19a0354a39bee81d20dccfb7d8"
 )
 
 @Serializable

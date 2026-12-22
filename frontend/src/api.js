@@ -10,6 +10,10 @@ export async function api(url, options = {}) {
 
   if (response.status === 204) return null
   const result = await response.json().catch(() => ({}))
-  if (!response.ok) throw new Error(result.error || 'Не удалось выполнить запрос')
+  if (!response.ok) {
+    const error = new Error(result.error || 'Не удалось выполнить запрос')
+    error.status = response.status
+    throw error
+  }
   return result
 }

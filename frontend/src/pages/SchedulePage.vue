@@ -54,7 +54,7 @@ const validationPercent = computed(() => validationProgress.value.total > 0
   : 0)
 const processing = computed(() => Boolean(
   validationProgress.value.completed < validationProgress.value.total ||
-  uploadRunning.value || state.value.googleWaitMessage || state.value.filesLoaded === false ||
+  uploadRunning.value || state.value.filesLoaded === false ||
   state.value.files.some(file => file.status === 'PROCESSING')
 ))
 watch(processing, active => {

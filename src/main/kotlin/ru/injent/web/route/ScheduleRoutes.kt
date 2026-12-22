@@ -29,9 +29,7 @@ import kotlinx.serialization.json.Json
 import ru.injent.domain.FileStatus
 import ru.injent.domain.SheetsFile
 import ru.injent.service.config.AppConfig
-import ru.injent.service.google.GoogleWorkspaceService
-import ru.injent.service.google.SheetValidator
-import ru.injent.service.wordcorrection.WordCorrectionService
+import ru.injent.service.workbook.LocalScheduleService
 import ru.injent.util.XlsxContentType
 import ru.injent.util.ZipContentType
 import ru.injent.util.contentDisposition
@@ -50,34 +48,24 @@ import kotlin.time.Duration.Companion.seconds
  * Маршруты API расписания (загрузка, удаление, сброс, публикация и скачивание).
  */
 fun Routing.schedulePage(
-    googleService: GoogleWorkspaceService,
-    wordCorrectionService: WordCorrectionService,
-    sheetValidators: Collection<SheetValidator>,
+    scheduleService: LocalScheduleService,
     appConfig: AppConfig,
     httpClient: HttpClient,
     applicationScope: CoroutineScope,
     logger: Logger,
 ) {
-    sheetDiffPage(googleService)
+    sheetDiffPage(scheduleService)
     val uploadState = MutableStateFlow(ScheduleUploadState())
     val approvalState = MutableStateFlow(ScheduleApprovalState.idle())
-
-    sse("/api/google-sheets/quota/events") {
-        heartbeat { period = 15.seconds }
-        googleService.sheetsQuotaUpdates.collect { quota ->
-            send(data = Json.encodeToString(quota), event = "quota")
-        }
-    }
 
     get("/api/schedule") {
         call.respond(
             scheduleView(
-                files = googleService.files.value,
+                files = scheduleService.files.value,
                 upload = uploadState.value,
                 filter = call.scheduleFilter,
-                filesLoaded = googleService.filesLoaded.value,
-                googleWaitMessage = googleService.googleWaitMessage.value,
-                validationProgress = googleService.processingProgress,
+                filesLoaded = scheduleService.filesLoaded.value,
+                validationProgress = scheduleService.processingProgress,
             )
         )
     }
@@ -90,15 +78,17 @@ fun Routing.schedulePage(
         }
         val files = try {
             receiveScheduleFiles(call.receiveMultipart())
+        } catch (error: ScheduleFileTooLargeException) {
+            uploadState.value = ScheduleUploadState(error = error.message)
+            call.respond(HttpStatusCode.PayloadTooLarge, mapOf("error" to error.message))
+            return@post
         } catch (error: Throwable) {
             uploadState.value = ScheduleUploadState(error = "Не удалось принять файлы")
             throw error
         }
         val job = applicationScope.launch {
             try {
-                val result = googleService.withScheduleOperation {
-                    uploadFilesToFreeSlots(googleService, files, sheetValidators, applicationScope)
-                }
+                val result = uploadScheduleFiles(scheduleService, files)
                 uploadState.value = ScheduleUploadState(error = result.error)
             } catch (error: CancellationException) {
                 throw error
@@ -109,69 +99,66 @@ fun Routing.schedulePage(
         }
         job.invokeOnCompletion { files.forEach { it.content.delete() } }
         call.respond(HttpStatusCode.Accepted, scheduleView(
-            files = googleService.files.value,
+            files = scheduleService.files.value,
             upload = uploadState.value,
             filter = call.scheduleFilter,
-            filesLoaded = googleService.filesLoaded.value,
-            googleWaitMessage = googleService.googleWaitMessage.value,
-            validationProgress = googleService.processingProgress,
+            filesLoaded = scheduleService.filesLoaded.value,
+            validationProgress = scheduleService.processingProgress,
         ))
     }
 
     post("/api/schedule/delete") {
         val requestedIds = call.receive<DeleteScheduleRequest>().ids.distinct()
-        val existingIds = googleService.files.value.map(SheetsFile::fileId).toSet()
+        val existingIds = scheduleService.files.value.map(SheetsFile::fileId).toSet()
         val fileIds = requestedIds.filter(existingIds::contains)
         val error = if (fileIds.isEmpty()) {
             "Выберите файлы для удаления"
         } else {
-            googleService.freeFiles(fileIds).exceptionOrNull()?.message
+            scheduleService.freeFiles(fileIds).exceptionOrNull()?.message
         }
         call.respond(
             status = if (error == null) HttpStatusCode.OK else HttpStatusCode.BadRequest,
             message = scheduleView(
-                files = googleService.files.value,
+                files = scheduleService.files.value,
                 upload = uploadState.value,
                 error = error,
                 filter = call.scheduleFilter,
-                filesLoaded = googleService.filesLoaded.value,
-                googleWaitMessage = googleService.googleWaitMessage.value,
-                validationProgress = googleService.processingProgress,
+                filesLoaded = scheduleService.filesLoaded.value,
+                validationProgress = scheduleService.processingProgress,
             )
         )
     }
 
     post("/api/schedule/restore/{fileId}") {
         val fileId = call.parameters["fileId"].orEmpty()
-        val existingFile = googleService.files.value.firstOrNull { it.fileId == fileId }
+        val existingFile = scheduleService.files.value.firstOrNull { it.fileId == fileId }
         val error = when {
             existingFile == null -> "Файл не найден"
             existingFile.status != FileStatus.EMPTY -> "Файл уже восстановлен"
-            else -> runCatching { googleService.restore(fileId).getOrThrow() }.exceptionOrNull()?.message
+            else -> runCatching { scheduleService.restore(fileId).getOrThrow() }.exceptionOrNull()?.message
         }
         call.respond(
             status = if (error == null) HttpStatusCode.OK else HttpStatusCode.BadRequest,
             message = scheduleView(
-                files = googleService.files.value,
+                files = scheduleService.files.value,
                 upload = uploadState.value,
                 error = error,
                 filter = call.scheduleFilter,
-                filesLoaded = googleService.filesLoaded.value,
-                googleWaitMessage = googleService.googleWaitMessage.value,
-                validationProgress = googleService.processingProgress,
+                filesLoaded = scheduleService.filesLoaded.value,
+                validationProgress = scheduleService.processingProgress,
             )
         )
     }
 
     sse("/api/schedule/events") {
         heartbeat { period = 15.seconds }
-        googleService.scheduleUpdates
-            .onStart { emit(googleService.files.value) }
+        scheduleService.scheduleUpdates
+            .onStart { emit(scheduleService.files.value) }
             .combine(uploadState) { files, upload -> files to upload }
             .collect { (files, upload) ->
                 send(
                     data = Json.encodeToString(
-                        scheduleView(files, upload = upload, filter = call.scheduleFilter, filesLoaded = googleService.filesLoaded.value, googleWaitMessage = googleService.googleWaitMessage.value, validationProgress = googleService.processingProgress)
+                        scheduleView(files, upload = upload, filter = call.scheduleFilter, filesLoaded = scheduleService.filesLoaded.value, validationProgress = scheduleService.processingProgress)
                     ),
                     event = "schedule"
                 )
@@ -179,10 +166,10 @@ fun Routing.schedulePage(
     }
 
     get("/api/schedule/approve/preview") {
-        val files = googleService.files.value.filter { it.status != FileStatus.EMPTY }
+        val files = scheduleService.files.value.filter { it.status != FileStatus.EMPTY }
         call.respond(
             ScheduleApprovalPreview(
-                groupsToRemove = googleService.groupsToRemove(),
+                groupsToRemove = scheduleService.groupsToRemove(),
                 duplicateGroups = files.flatMap(SheetsFile::conflictGroups).distinct().sorted(),
             )
         )
@@ -203,8 +190,8 @@ fun Routing.schedulePage(
         val sendAllFiles = call.request.queryParameters["sendAllFiles"] == "true"
         approvalState.value = ScheduleApprovalState(ScheduleApprovalStatus.RUNNING, 0, "Файлы отправляются")
         applicationScope.launch {
-            googleService.withScheduleOperation {
-                sendApprovedScheduleFiles(googleService, appConfig, httpClient, approvalState, logger, sendAllFiles)
+            scheduleService.withScheduleOperation {
+                sendApprovedScheduleFiles(scheduleService, appConfig, httpClient, approvalState, logger, sendAllFiles)
             }
             if (approvalState.value.status == ScheduleApprovalStatus.SUCCESS) {
                 delay(5.seconds)
@@ -228,7 +215,7 @@ fun Routing.schedulePage(
     }
 
     get("/schedule/download") {
-        val files = googleService.files.value
+        val files = scheduleService.files.value
             .filter { file -> file.status != FileStatus.EMPTY }
 
         if (files.isEmpty()) {
@@ -241,7 +228,7 @@ fun Routing.schedulePage(
             contentDisposition(scheduleArchiveFileName())
         )
         call.respondOutputStream(ZipContentType) {
-            googleService.exportAsZipTo(
+            scheduleService.exportAsZipTo(
                 files.associate { file ->
                     file.fileId to file.name.withInvalidPrefix(file.status).ensureXlsxExtension()
                 },
@@ -252,7 +239,7 @@ fun Routing.schedulePage(
 
     get("/schedule/download/{fileId}") {
         val fileId = call.parameters["fileId"].orEmpty()
-        val file = googleService.files.value.firstOrNull { file -> file.fileId == fileId }
+        val file = scheduleService.files.value.firstOrNull { file -> file.fileId == fileId }
 
         if (file == null || file.status == FileStatus.EMPTY) {
             call.respond(HttpStatusCode.NotFound)
@@ -264,7 +251,7 @@ fun Routing.schedulePage(
             contentDisposition(file.name.ensureXlsxExtension())
         )
         call.respondOutputStream(XlsxContentType) {
-            googleService.exportAsXlsxTo(fileId, this).getOrThrow()
+            scheduleService.exportAsXlsxTo(fileId, this).getOrThrow()
         }
     }
 }

@@ -1,10 +1,5 @@
-package ru.injent.service.google
+package ru.injent.service.validator
 
-import com.google.api.services.sheets.v4.model.GridRange
-import com.google.api.services.sheets.v4.model.Sheet
-import ru.injent.service.google.model.Cell
-import ru.injent.service.google.model.CellError
-import ru.injent.service.google.model.GroupHeaderCell
 import ru.injent.service.scheduleGroupNamesFromHeaders
 import ru.injent.util.combineGroupName
 
@@ -18,27 +13,10 @@ fun interface SheetValidator {
 /**
  * Контекст выполнения валидации листа таблицы с агрегацией ошибок.
  */
-class SheetValidatorScope(
-    private val sheet: Sheet
-) {
+class SheetValidatorScope(inputRows: List<List<Cell>>) {
     private val accumulatedErrors = mutableListOf<CellError>()
 
-    val rows: List<List<Cell>> = sheet.data?.firstOrNull()?.rowData.orEmpty().mapIndexed { rowIdx, rowData ->
-        rowData?.getValues().orEmpty().mapIndexed { colIdx, cellData ->
-            val range = sheet.merges.orEmpty().find { it.startRowIndex == rowIdx && it.startColumnIndex == colIdx }
-
-            Cell(
-                cellRef = cellData,
-                range = range ?: GridRange().apply {
-                    startRowIndex = rowIdx
-                    startColumnIndex = colIdx
-                    endRowIndex = rowIdx + 1
-                    endColumnIndex = colIdx + 1
-                },
-                isMerged = range != null
-            )
-        }
-    }.let { rows ->
+    val rows: List<List<Cell>> = inputRows.let { rows ->
         val lastActiveCol = rows
             .maxOfOrNull { row ->
                 row.indexOfLast { !it.isEmpty() }
@@ -104,30 +82,6 @@ class SheetValidatorScope(
             return firstDayRowIdx?.minus(1)?.takeIf { it > headerRow }
         }
 
-    private val initialErrorCells = rows.flatten().filter(Cell::hasBackground)
-
-    /**
-     * Возвращает ошибки, которые были исправлены во время проверки.
-     */
-    fun getFixedErrors(): List<CellError> {
-        val currentErrorCells = accumulatedErrors
-            .map { error -> error.rowIdx to error.colIdx }
-            .toSet()
-
-        return initialErrorCells
-            .filter { cell -> cell.rowIdx to cell.colIdx !in currentErrorCells }
-            .map { cell ->
-                CellError(
-                    rowIdx = cell.rowIdx,
-                    colIdx = cell.colIdx,
-                    comment = ""
-                )
-            }
-    }
-
-    /**
-     * Возвращает накопленные ошибки за время проверки.
-     */
     fun getAccumulatedErrors(): List<CellError> = accumulatedErrors
 
     fun Cell.test(block: Cell.() -> Unit) {
@@ -156,17 +110,17 @@ internal fun SheetValidatorScope.scheduleGroupNames(): List<String> {
 internal fun String?.isWeekdayName(): Boolean =
     orEmpty().trim().lowercase().replace('ё', 'е') in WEEKDAY_NAMES
 
-internal fun SheetValidatorScope.groupHeaderCells(sheetId: Int): List<GroupHeaderCell> =
+internal fun SheetValidatorScope.groupHeaderCells(): List<GroupHeaderCell> =
     rows.getOrNull(headerRowIdx ?: -1).orEmpty()
         .filter { it.colIdx >= 3 && !it.value.isNullOrBlank() }
         .flatMap { header ->
             val subheaders = rows.getOrNull(subheaderRowIdx ?: -1).orEmpty()
                 .filter { it.colIdx in header.colIdx..header.endColIdx && !it.value.isNullOrBlank() }
             if (subheaders.isEmpty()) {
-                listOf(GroupHeaderCell(header.value.orEmpty(), sheetId, header.rowIdx, header.colIdx, header.note))
+                listOf(GroupHeaderCell(header.value.orEmpty(), header.rowIdx, header.colIdx))
             } else {
                 subheaders.map { cell ->
-                    GroupHeaderCell(combineGroupName(header.value.orEmpty(), cell.value.orEmpty()), sheetId, cell.rowIdx, cell.colIdx, cell.note)
+                    GroupHeaderCell(combineGroupName(header.value.orEmpty(), cell.value.orEmpty()), cell.rowIdx, cell.colIdx)
                 }
             }
         }

@@ -11,7 +11,7 @@ import ru.injent.database.SCHEDULE_GROUP_SYNC_STATUS_ACTIVE
 import ru.injent.database.SCHEDULE_GROUP_SYNC_STATUS_DELETE_PENDING
 import ru.injent.database.ScheduleGroupsTable
 import ru.injent.domain.ScheduleGroup
-import ru.injent.service.google.model.Cell
+import ru.injent.service.validator.Cell
 import ru.injent.util.combineGroupName
 import ru.injent.util.normalizedGroupName
 
@@ -104,7 +104,7 @@ class ScheduleGroupService(
             })
     }
 
-    fun groupsToRemove(): List<String> = transaction(database) {
+    fun groupsToRemove(managedFileIds: Set<String>? = null): List<String> = transaction(database) {
         val rows = ScheduleGroupsTable.selectAll().toList()
         val activeGroupNames = rows
             .filter { row -> row[ScheduleGroupsTable.syncStatus] == SCHEDULE_GROUP_SYNC_STATUS_ACTIVE }
@@ -113,7 +113,8 @@ class ScheduleGroupService(
         rows
             .filter { row ->
                 row[ScheduleGroupsTable.syncStatus] == SCHEDULE_GROUP_SYNC_STATUS_DELETE_PENDING &&
-                    row[ScheduleGroupsTable.normalizedName] !in activeGroupNames
+                    row[ScheduleGroupsTable.normalizedName] !in activeGroupNames &&
+                    (managedFileIds == null || row[ScheduleGroupsTable.fileId] in managedFileIds)
             }
             .map { row -> row[ScheduleGroupsTable.normalizedName] }
             .distinct()

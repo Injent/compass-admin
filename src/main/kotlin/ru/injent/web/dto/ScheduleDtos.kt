@@ -3,7 +3,7 @@ package ru.injent.web.dto
 import kotlinx.serialization.Serializable
 import ru.injent.domain.FileStatus
 import ru.injent.domain.SheetsFile
-import ru.injent.service.google.model.FileValidationProgress
+import ru.injent.service.workbook.FileValidationProgress
 import ru.injent.util.formatScheduleDate
 import ru.injent.util.withoutSpreadsheetExtension
 
@@ -37,7 +37,6 @@ data class ScheduleView(
     val error: String? = null,
     val filter: String,
     val filesLoaded: Boolean = true,
-    val googleWaitMessage: String? = null,
     val validationProgress: FileValidationProgress = FileValidationProgress(),
 )
 
@@ -47,7 +46,6 @@ fun scheduleView(
     error: String? = null,
     filter: String = FILTER_ALL,
     filesLoaded: Boolean = true,
-    googleWaitMessage: String? = null,
     validationProgress: FileValidationProgress = FileValidationProgress(),
 ): ScheduleView {
     val activeFiles = files.filter { it.status != FileStatus.EMPTY }
@@ -64,7 +62,6 @@ fun scheduleView(
         error = error,
         filter = filter.normalizeScheduleFilter(),
         filesLoaded = filesLoaded,
-        googleWaitMessage = googleWaitMessage,
         validationProgress = validationProgress,
     )
 }

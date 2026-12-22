@@ -13,42 +13,52 @@ import java.io.OutputStream
 fun writeSheetDiff(oldFile: InputStream, newFile: InputStream, output: OutputStream) {
     XSSFWorkbook(oldFile).use { workbook ->
         WorkbookFactory.create(newFile).use { incoming ->
-            require(workbook.numberOfSheets > 0 && incoming.numberOfSheets > 0) { "В файле нет листов" }
-            val old = workbook.getSheetAt(0)
-            // Сохраняем значения до удаления остальных листов, на которые могли ссылаться формулы.
-            old.forEach { row -> row.filter { it.cellType == CellType.FORMULA }.forEach { cell ->
-                val value = cell.cachedFormulaResultType
-                when (value) {
-                    CellType.STRING -> { val v = cell.stringCellValue; cell.removeFormula(); cell.setCellValue(v) }
-                    CellType.NUMERIC -> { val v = cell.numericCellValue; cell.removeFormula(); cell.setCellValue(v) }
-                    CellType.BOOLEAN -> { val v = cell.booleanCellValue; cell.removeFormula(); cell.setCellValue(v) }
-                    CellType.ERROR -> { val v = cell.errorCellValue; cell.removeFormula(); cell.setCellErrorValue(v) }
-                    else -> cell.setBlank()
-                }
-            } }
-            while (workbook.numberOfSheets > 1) workbook.removeSheetAt(1)
-            workbook.setSheetName(0, "Старое")
-            workbook.setSheetVisibility(0, SheetVisibility.VISIBLE)
-            val fresh = workbook.createSheet("Новое")
-            copySheet(incoming.getSheetAt(0), fresh)
-            val lastRow = maxOf(old.lastRowNum, fresh.lastRowNum, 0)
-            val lastColumn = maxOf(
-                old.maxOfOrNull { it.lastCellNum.toInt() } ?: 0,
-                fresh.maxOfOrNull { it.lastCellNum.toInt() } ?: 0, 1
-            ) - 1
-            val range = CellRangeAddress(0, lastRow, 0, lastColumn)
-            highlight(old, "A1<>'Новое'!A1", range, byteArrayOf(0xFF.toByte(), 0x80.toByte(), 0xAB.toByte()))
-            highlight(fresh, "A1<>'Старое'!A1", range, byteArrayOf(0xCD.toByte(), 0xDC.toByte(), 0x39))
-            workbook.setActiveSheet(1)
-            workbook.write(output)
+            writeSheetDiff(workbook, incoming, output)
         }
     }
 }
 
-private fun copySheet(source: Sheet, target: Sheet) {
+fun writeSheetDiff(workbook: XSSFWorkbook, incoming: Workbook, output: OutputStream) {
+    require(workbook.numberOfSheets > 0 && incoming.numberOfSheets > 0) { "В файле нет листов" }
+    val old = workbook.getSheetAt(0)
+    // Сохраняем значения до удаления остальных листов, на которые могли ссылаться формулы.
+    old.forEach { row -> row.filter { it.cellType == CellType.FORMULA }.forEach { cell ->
+        val value = cell.cachedFormulaResultType
+        when (value) {
+            CellType.STRING -> { val v = cell.stringCellValue; cell.removeFormula(); cell.setCellValue(v) }
+            CellType.NUMERIC -> { val v = cell.numericCellValue; cell.removeFormula(); cell.setCellValue(v) }
+            CellType.BOOLEAN -> { val v = cell.booleanCellValue; cell.removeFormula(); cell.setCellValue(v) }
+            CellType.ERROR -> { val v = cell.errorCellValue; cell.removeFormula(); cell.setCellErrorValue(v) }
+            else -> cell.setBlank()
+        }
+    } }
+    while (workbook.numberOfSheets > 1) workbook.removeSheetAt(1)
+    workbook.setSheetName(0, "Старое")
+    workbook.setSheetVisibility(0, SheetVisibility.VISIBLE)
+    val fresh = workbook.createSheet("Новое")
+    copySheet(incoming.getSheetAt(0), fresh)
+    val lastRow = maxOf(old.lastRowNum, fresh.lastRowNum, 0)
+    val lastColumn = maxOf(
+        old.maxOfOrNull { it.lastCellNum.toInt() } ?: 0,
+        fresh.maxOfOrNull { it.lastCellNum.toInt() } ?: 0, 1
+    ) - 1
+    val range = CellRangeAddress(0, lastRow, 0, lastColumn)
+    highlight(old, "A1<>'Новое'!A1", range, byteArrayOf(0xFF.toByte(), 0x80.toByte(), 0xAB.toByte()))
+    highlight(fresh, "A1<>'Старое'!A1", range, byteArrayOf(0xCD.toByte(), 0xDC.toByte(), 0x39))
+    workbook.setActiveSheet(1)
+    workbook.write(output)
+}
+
+internal fun copySheet(
+    source: Sheet,
+    target: Sheet,
+    preserveFormulas: Boolean = false,
+    preserveComments: Boolean = false,
+) {
     val workbook = target.workbook as XSSFWorkbook
     val styles = mutableMapOf<Int, CellStyle>()
     val fonts = mutableMapOf<Int, Font>()
+    val drawing by lazy { target.createDrawingPatriarch() }
     fun legacyColor(index: Short): XSSFColor = (source.workbook as HSSFWorkbook)
         .customPalette.getColor(index)?.triplet
         ?.let { channels -> XSSFColor(ByteArray(3) { channels[it].toByte() }) }
@@ -106,12 +116,35 @@ private fun copySheet(source: Sheet, target: Sheet) {
         row.forEach { cell ->
             val dest = copy.createCell(cell.columnIndex)
             dest.cellStyle = style(cell.cellStyle)
+            if (preserveFormulas && cell.cellType == CellType.FORMULA) {
+                try {
+                    dest.cellFormula = cell.cellFormula
+                } catch (_: org.apache.poi.ss.formula.FormulaParseException) {
+                    // External legacy names can be unavailable in the converted workbook.
+                    // Copy the saved result in that case.
+                }
+            }
             when (if (cell.cellType == CellType.FORMULA) cell.cachedFormulaResultType else cell.cellType) {
                 CellType.STRING -> dest.setCellValue(cell.stringCellValue)
                 CellType.NUMERIC -> dest.setCellValue(cell.numericCellValue)
                 CellType.BOOLEAN -> dest.setCellValue(cell.booleanCellValue)
                 CellType.ERROR -> dest.setCellErrorValue(cell.errorCellValue)
-                else -> dest.setBlank()
+                else -> if (dest.cellType != CellType.FORMULA) dest.setBlank()
+            }
+            if (preserveComments) {
+                cell.cellComment?.let { original ->
+                    val anchor = workbook.creationHelper.createClientAnchor().apply {
+                        row1 = dest.rowIndex
+                        row2 = dest.rowIndex + 3
+                        setCol1(dest.columnIndex)
+                        setCol2(dest.columnIndex + 2)
+                    }
+                    dest.cellComment = drawing.createCellComment(anchor).apply {
+                        author = original.author
+                        string = workbook.creationHelper.createRichTextString(original.string.string)
+                        isVisible = original.isVisible
+                    }
+                }
             }
         }
     }

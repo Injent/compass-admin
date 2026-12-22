@@ -85,7 +85,7 @@ private suspend fun ApplicationCall.requireSuperUser(authService: AuthService): 
     return false
 }
 
-private fun ApplicationCall.isSameOriginRequest(): Boolean {
+internal fun ApplicationCall.isSameOriginRequest(): Boolean {
     request.headers["Sec-Fetch-Site"]?.let { return it == "same-origin" }
     val source = request.headers[HttpHeaders.Origin] ?: return true
     val target = request.origin

@@ -19,27 +19,16 @@ import java.net.URLEncoder
 const val SCHEDULE_CONFIG_PATH = "/api/schedules/config"
 const val SCHEDULE_CONFIG_API_KEY_HEADER = "X-Api-Key"
 
-const val GOOGLE_CALLBACK_PATH = "/schedule/google/callback"
-const val GOOGLE_CALLBACK_API_KEY_HEADER = "X-API-Key"
-
 /**
  * Устанавливает перехватчик проверки авторизации для защиты эндпоинтов.
  */
-fun Application.installAuthGuard(authService: AuthService, googleCallbackApiKey: String, scheduleApiKey: String? = null) {
+fun Application.installAuthGuard(authService: AuthService, scheduleApiKey: String? = null) {
     intercept(ApplicationCallPipeline.Plugins) {
         val path = call.request.path()
 
         if (path == SCHEDULE_CONFIG_PATH) {
             if (scheduleApiKey.isNullOrBlank() || call.request.headers[SCHEDULE_CONFIG_API_KEY_HEADER] != scheduleApiKey) {
                 call.respond(HttpStatusCode.Unauthorized)
-                finish()
-            }
-            return@intercept
-        }
-
-        if (path.isGoogleCallbackPath()) {
-            if (call.request.headers[GOOGLE_CALLBACK_API_KEY_HEADER] != googleCallbackApiKey) {
-                call.respond(HttpStatusCode.Unauthorized, "$GOOGLE_CALLBACK_API_KEY_HEADER is required")
                 finish()
             }
             return@intercept
@@ -74,7 +63,7 @@ fun Application.installAuthGuard(authService: AuthService, googleCallbackApiKey:
         }
 
         if (((path == "/finsupport" || path == "/api/finsupport" || path.startsWith("/api/finsupport/")) && user.role !in setOf(Access.Role.PROFKOM, Access.Role.SUPERUSER)) ||
-            ((path.startsWith("/config") || path == "/api/google-sheets/quota/events") && user.role != Access.Role.SUPERUSER)) {
+            (path.startsWith("/config") && user.role != Access.Role.SUPERUSER)) {
             call.respond(HttpStatusCode.Forbidden)
             finish()
         }
@@ -83,9 +72,6 @@ fun Application.installAuthGuard(authService: AuthService, googleCallbackApiKey:
 
 private fun String.isPublicAuthPath(): Boolean =
     this == "/auth" || this == "/auth/login" || startsWith("/static/")
-
-private fun String.isGoogleCallbackPath(): Boolean =
-    this == GOOGLE_CALLBACK_PATH || startsWith("$GOOGLE_CALLBACK_PATH/")
 
 private fun ApplicationCall.shouldRedirectToAuth(): Boolean =
     request.httpMethod.value == "GET" &&

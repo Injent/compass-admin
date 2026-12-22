@@ -105,7 +105,7 @@ class NotificationRoutesTest {
             install(Koin) { modules(module { single { auth } }) }
             install(FreeMarker) { templateLoader = FileTemplateLoader(File("templates")) }
             install(ContentNegotiation) { json() }
-            installAuthGuard(auth, "test-key")
+            installAuthGuard(auth)
             routing {
                 notificationRoutes(auth, PushNotificationSender { notification ->
                     sent += notification

@@ -45,28 +45,33 @@ Pushes carry `notificationType`, `title`, `body` and `postedAt` directly in FCM 
 
 Confirmation sends only new or changed schedule files. A blue dot at the end of the file-name area marks pending changes. The comparison includes cell values, formulas, merged cells, sheet names and the file name; validation notes and highlighting are ignored.
 
-Successful confirmation saves the comparison fingerprints in SQLite (`schedule_file_approvals`). Failed submissions keep changes pending. The first confirmation after installing the tracker sends all active files; subsequent confirmations send only changes, while removed groups are handled separately. Changes made in Google Sheets are detected by the existing validation callback and checked again before confirmation.
+Successful confirmation saves the comparison fingerprints in SQLite (`schedule_file_approvals`). Failed submissions keep changes pending. The first confirmation after installing the tracker sends all active files. Subsequent confirmations send only changes, while removed groups are handled separately. Saving in the local editor runs the schedule validator.
+
+## Local schedule files
+
+The editor and validator work with Excel files stored on disk. Set `COMPASS_SCHEDULE_DIR` to choose the storage directory. The default is `schedules` next to the file configured by `COMPASS_DB_PATH`, or `data/schedules` when neither variable is set. Back up the schedule directory together with the SQLite database.
+
+When migrating an existing installation, export the active files from Google Sheets before switching to the local editor. Place one Excel file per document in `data/schedules/import/<Google file ID>/<original schedule name>.xlsx` before starting the new version. Keeping the original file ID associates imported files with the existing group records. The same layout accepts `.xls` files. An import for an ID already stored locally is skipped on subsequent starts.
+
+The authenticated `GET /api/schedule/editor/{fileId}` returns the workbook revision, sheet layout, cell formatting, and validation messages. Send changes to `PUT /api/schedule/editor/{fileId}` as `{revision, changes}`. Each change identifies the sheet, row, and column by zero-based index and supplies the new text. A stale revision yields HTTP 409 so the client can preserve unsaved edits.
 
 ## Docker
 
 The Gradle Ktor plugin builds the image through Jib. Secret and mutable runtime files are not copied into the image:
 
 - `application.yaml` is mounted as `/app/config/application.yaml`
-- `google/credentials.json` is mounted as `/app/google/credentials.json`
-- `google/firebase-secret.json` is mounted as `/app/google/firebase-secret.json`
-- `tokens` is mounted as `/app/tokens`
-- SQLite data is mounted as `/app/data`
+- `google/firebase-secret.json` is mounted as `/app/google/firebase-secret.json` for push notifications
+- SQLite and schedule files are mounted as `/app/data`
 
 ```shell
 cp application.example.yaml application.yaml
-mkdir -p google tokens data
-# put google/credentials.json in place and replace placeholders in application.yaml
+mkdir -p google data
+# Replace placeholders in application.yaml. Add google/firebase-secret.json to enable push notifications.
 
 ./gradlew publishImageToLocalRegistry
 docker run --rm -p 9001:9001 \
   -v "$PWD/application.yaml:/app/config/application.yaml:ro" \
   -v "$PWD/google:/app/google" \
-  -v "$PWD/tokens:/app/tokens" \
   -v "$PWD/data:/app/data" \
   compassadmin:1
 ```
@@ -75,19 +80,18 @@ On Windows PowerShell:
 
 ```powershell
 Copy-Item application.example.yaml application.yaml
-New-Item -ItemType Directory -Force google, tokens, data
-# put google\credentials.json in place and replace placeholders in application.yaml
+New-Item -ItemType Directory -Force google, data
+# Replace placeholders in application.yaml. Add google\firebase-secret.json to enable push notifications.
 
 .\gradlew.bat publishImageToLocalRegistry
 docker run --rm -p 9001:9001 `
   -v "${PWD}\application.yaml:/app/config/application.yaml:ro" `
   -v "${PWD}\google:/app/google" `
-  -v "${PWD}\tokens:/app/tokens" `
   -v "${PWD}\data:/app/data" `
   compassadmin:1
 ```
 
-`templates`, `static`, and `system_instructions.txt` are copied into the image. `application.yaml`, `google`, `tokens`, and the SQLite database are mounted as volumes; the container uses `/app/data/compassadmin.db` via `COMPASS_DB_PATH`.
+`templates`, `static`, and `system_instructions.txt` are copied into the image. The container uses `/app/data/compassadmin.db` and `/app/data/schedules`.
 
 If you already have `compassadmin.db` in the project root, move or copy it to `data/compassadmin.db` before running the container. If the file is absent, the application creates the SQLite schema on startup.
 
@@ -104,10 +108,8 @@ The workflow does not need application secrets because they are only used at run
 
 ```text
 application.yaml
-google/credentials.json
 google/firebase-secret.json
-tokens/
-data/compassadmin.db
+data/
 ```
 
 Then run:

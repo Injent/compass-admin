@@ -1,4 +1,4 @@
-package ru.injent.service.google.model
+package ru.injent.service.workbook
 
 import kotlinx.serialization.Serializable
 

@@ -22,12 +22,6 @@ const canAccessConfig = Boolean(window.__APP_CONFIG__?.canAccessConfig)
 const canAccessFinSupport = Boolean(window.__APP_CONFIG__?.canAccessFinSupport)
 const canAccessNotifications = Boolean(window.__APP_CONFIG__?.canAccessNotifications)
 const appVersion = window.__APP_CONFIG__?.appVersion
-const sheetsQuota = ref(null)
-let quotaEvents
-let quotaResetTimer
-const quotaTitle = computed(() => sheetsQuota.value
-  ? `Google Sheets: осталось ${sheetsQuota.value.remainingPercent}% · использовано ${sheetsQuota.value.usedRequests} из 60 запросов`
-  : 'Загрузка лимита Google Sheets')
 const finSupportOnly = canAccessFinSupport && !canAccessConfig
 const routes = [
   ...(!finSupportOnly ? [
@@ -72,25 +66,10 @@ onMounted(() => {
   if (location.pathname === '/') navigate(routes[0].path)
   addEventListener('popstate', onPopState)
   mobileQuery.addEventListener('change', updateMobile)
-  if (canAccessConfig && route.value !== '/guide') {
-    quotaEvents = new EventSource('/api/google-sheets/quota/events')
-    quotaEvents.addEventListener('quota', event => {
-      clearTimeout(quotaResetTimer)
-      sheetsQuota.value = JSON.parse(event.data)
-      const resetAfter = sheetsQuota.value.resetAfterMillis
-      if (resetAfter > 0) {
-        quotaResetTimer = setTimeout(() => {
-          sheetsQuota.value = { remainingPercent: 100, usedRequests: 0, resetAfterMillis: 0 }
-        }, resetAfter)
-      }
-    })
-  }
 })
 onBeforeUnmount(() => {
   removeEventListener('popstate', onPopState)
   mobileQuery.removeEventListener('change', updateMobile)
-  quotaEvents?.close()
-  clearTimeout(quotaResetTimer)
 })
 </script>
 
@@ -120,12 +99,6 @@ onBeforeUnmount(() => {
         </m3e-nav-rail>
         <div class="nav-column-spacer" />
         <span v-if="canAccessConfig && appVersion" class="app-version">v{{ appVersion }}</span>
-        <div v-if="canAccessConfig" class="sheets-quota" :title="quotaTitle">
-          <m3e-circular-progress-indicator
-            :value="sheetsQuota?.remainingPercent ?? 0" :indeterminate="!sheetsQuota"
-            :aria-label="quotaTitle"
-          >{{ sheetsQuota ? `${sheetsQuota.remainingPercent}` : '' }}</m3e-circular-progress-indicator>
-        </div>
         <form class="logout-form" method="post" action="/auth/logout" @submit.prevent="logout">
           <m3e-icon-button type="submit" aria-label="Выход"><m3e-icon name="logout" /></m3e-icon-button>
         </form>

@@ -1,8 +1,5 @@
 package ru.injent.service.validator
 
-import ru.injent.service.google.SheetValidator
-import ru.injent.service.google.SheetValidatorScope
-import ru.injent.service.google.model.Cell
 
 /**
  * Валидатор ячеек с описанием предметов, аудиторий и преподавателей.

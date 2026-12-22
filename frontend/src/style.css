@@ -81,7 +81,6 @@ m3e-shape[name="circle"] .status-icon m3e-icon { font-size: 18px; }
 .config-form m3e-form-field { width: 100%; min-width: 0; }
 .virtual-action[selected] { --m3e-list-item-container-color: var(--md-sys-color-secondary-container); }
 
-.sheets-quota { margin-left: 28px; margin-bottom: 8px; width: 40px; text-align: center; font-size: 11px; color: var(--md-sys-color-primary); }
 
 .guide-page { box-sizing: border-box; height: 100%; overflow: auto; padding: 32px max(20px, calc((100vw - 1000px) / 2)); }
 .guide-page h1 { margin: 0 0 8px; }

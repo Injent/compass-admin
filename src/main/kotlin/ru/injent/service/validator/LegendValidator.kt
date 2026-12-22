@@ -1,9 +1,5 @@
 package ru.injent.service.validator
 
-import ru.injent.service.google.SheetValidator
-import ru.injent.service.google.SheetValidatorScope
-import ru.injent.service.google.isWeekdayName
-import ru.injent.service.google.model.Cell
 
 /**
  * Валидатор легенды таблицы (заголовки корпусов, группы, дни недели, интервалы времени).

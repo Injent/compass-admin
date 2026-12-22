@@ -61,13 +61,11 @@ jib {
         args = listOf("-config=/app/config/application.yaml")
         ports = listOf("9001")
         environment = mapOf(
-            "COMPASS_ENV" to "production",
             "COMPASS_DB_PATH" to "/app/data/compassadmin.db",
-            "GOOGLE_CREDENTIALS_PATH" to "/app/google/credentials.json",
-            "GOOGLE_TOKENS_DIR" to "/app/tokens",
+            "COMPASS_SCHEDULE_DIR" to "/app/data/schedules",
         )
         workingDirectory = "/app"
-        volumes = listOf("/app/config", "/app/google", "/app/tokens", "/app/data")
+        volumes = listOf("/app/config", "/app/google", "/app/data")
     }
     extraDirectories {
         paths {
@@ -122,10 +120,6 @@ dependencies {
     implementation(ktorLibs.client.serialization)
 
     implementation(libs.firebase.admin)
-    implementation(libs.google.auth)
-    implementation(libs.google.apiClient)
-    implementation(libs.google.drive)
-    implementation(libs.google.sheets)
 
     implementation(platform(libs.exposed.bom))
     implementation(libs.exposed.core)

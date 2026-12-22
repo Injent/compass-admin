@@ -26,7 +26,7 @@ class AuthFlowTest {
                 GigaChatConfig("", "", 0, ""), CompassApiConfig("", ""),
                 Access.Role.entries.map { Access(it, it.name, "password") },
             ))
-            installAuthGuard(auth, "test-key")
+            installAuthGuard(auth)
             routing {
                 authPage(auth)
                 get("/finsupport") { call.respondText("finSupport") }
@@ -69,7 +69,7 @@ class AuthFlowTest {
                 GigaChatConfig("", "", 0, ""), CompassApiConfig("", ""),
                 listOf(Access(login = "тест", password = "пароль")),
             ))
-            installAuthGuard(auth, "test-key")
+            installAuthGuard(auth)
             routing {
                 authPage(auth)
                 get("/schedule") { call.respondText("schedule") }

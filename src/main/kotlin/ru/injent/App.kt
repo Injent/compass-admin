@@ -34,18 +34,14 @@ import ru.injent.service.auth.AuthService
 import ru.injent.service.config.AppConfig
 import ru.injent.service.config.RemoteConfigService
 import ru.injent.service.config.FinSupportSettingsService
-import ru.injent.service.google.GoogleWorkspaceService
-import ru.injent.service.google.googleModule
+import ru.injent.service.workbook.LocalScheduleService
 import ru.injent.service.teacher.TeacherService
-import ru.injent.service.validator.LegendValidator
-import ru.injent.service.validator.LessonValidator
-import ru.injent.service.validator.TeacherValidator
 import ru.injent.service.validator.validatorModule
-import ru.injent.service.wordcorrection.WordCorrectionService
 import ru.injent.service.wordcorrection.wordCorrectionModule
 import ru.injent.web.middleware.installAuthGuard
 import ru.injent.web.route.*
 import java.io.File
+import java.nio.file.Path
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -117,6 +113,12 @@ fun Application.configureApp() {
                 singleOf(::TeacherService)
                 singleOf(::AuthService)
                 singleOf(::RemoteConfigService)
+                single {
+                    val directory = System.getenv("COMPASS_SCHEDULE_DIR")?.let(Path::of)
+                        ?: System.getenv("COMPASS_DB_PATH")?.let { Path.of(it).resolveSibling("schedules") }
+                        ?: Path.of("data", "schedules")
+                    LocalScheduleService(directory, get(), get(), get(), get(), get(), get(), get())
+                }
                 single<Configuration> {
                     Configuration(Configuration.VERSION_2_3_32).apply {
                         templateLoader = FileTemplateLoader(File("templates"))
@@ -129,7 +131,6 @@ fun Application.configureApp() {
             },
             databaseModule,
             validatorModule,
-            googleModule,
             wordCorrectionModule
         )
     }
@@ -138,20 +139,18 @@ fun Application.configureApp() {
     }
 
     val authService = get<AuthService>()
-    installAuthGuard(authService, appConfig.googleCallbackApiKey, appConfig.compassApiConfig.apiKey)
+    installAuthGuard(authService, appConfig.compassApiConfig.apiKey)
 
-    val googleService = get<GoogleWorkspaceService>()
-    val wordCorrectionService = get<WordCorrectionService>()
+    val scheduleService = get<LocalScheduleService>()
     val httpClient = get<HttpClient>()
     val teacherService = get<TeacherService>()
     val remoteConfigService = get<RemoteConfigService>()
-    val sheetValidators = listOf(get<LegendValidator>(), get<LessonValidator>(), get<TeacherValidator>())
     val notificationSender = FirebasePushNotificationSender(File("google/firebase-secret.json"), log)
     monitor.subscribe(ApplicationStopped) { notificationSender.close() }
 
     launch {
         while (true) {
-            val result = googleService.loadFiles(validateOnStartup = System.getenv("COMPASS_ENV") == "production")
+            val result = scheduleService.loadFiles()
             if (result.isSuccess) break
             log.warn("Unable to load schedule files; retrying in 30 seconds", result.exceptionOrNull())
             delay(30.seconds)
@@ -162,12 +161,11 @@ fun Application.configureApp() {
         authPage(authService)
         indexPage()
         guidePage()
-        schedulePage(googleService, wordCorrectionService, sheetValidators, appConfig, httpClient, this@configureApp, log)
+        schedulePage(scheduleService, appConfig, httpClient, this@configureApp, log)
         teachersPage(teacherService)
         configPage(remoteConfigService)
         finSupportPage(get<FinSupportSettingsService>())
         notificationRoutes(authService, notificationSender)
-        editorPage(googleService)
-        googleSheetsCallbackPage(googleService, sheetValidators, this@configureApp)
+        editorPage(scheduleService)
     }
 }
