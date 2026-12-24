@@ -10,10 +10,14 @@ import io.ktor.server.freemarker.*
 import io.ktor.server.response.*
 import io.ktor.server.routing.*
 import io.ktor.server.testing.*
+import org.koin.dsl.module
+import org.koin.ktor.ext.getKoin
+import org.koin.ktor.plugin.KoinIsolated
 import ru.injent.service.auth.AuthService
 import ru.injent.service.config.*
 import ru.injent.web.middleware.installAuthGuard
 import ru.injent.web.route.authPage
+import ru.injent.web.route.indexPage
 import ru.injent.web.route.safeAuthNext
 import java.io.File
 import kotlin.test.*
@@ -98,6 +102,25 @@ class AuthFlowTest {
         }
         assertEquals(HttpStatusCode.OK, schedule.status)
         assertEquals("schedule", schedule.bodyAsText())
+    }
+
+    @Test
+    fun `page keeps authenticated permissions when Koin closes during the request`() = testApplication {
+        val auth = AuthService(AppConfig(
+            GigaChatConfig("", "", 0, ""), CompassApiConfig("", ""),
+            listOf(Access(Access.Role.SUPERUSER, "admin", "password")),
+        ))
+        application {
+            install(KoinIsolated) { modules(module { single { auth } }) }
+            install(FreeMarker) { templateLoader = FileTemplateLoader(File("templates")) }
+            installAuthGuard(auth)
+            intercept(ApplicationCallPipeline.Call) { call.application.getKoin().close() }
+            routing { indexPage() }
+        }
+
+        val page = client.get("/") { basicAuth("admin", "password") }
+        assertEquals(HttpStatusCode.OK, page.status)
+        assertTrue(page.bodyAsText().contains("canAccessConfig: true"))
     }
 
     @Test

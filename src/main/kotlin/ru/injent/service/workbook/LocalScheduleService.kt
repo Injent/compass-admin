@@ -8,28 +8,47 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.apache.poi.ss.usermodel.Workbook
 import org.apache.poi.ss.usermodel.CellType
+import org.apache.poi.ss.util.CellReference
 import org.apache.poi.xssf.usermodel.XSSFWorkbook
 import ru.injent.domain.FileStatus
-import ru.injent.domain.SheetsFile
+import ru.injent.domain.ScheduleFile
 import ru.injent.service.ScheduleChangeTracker
 import ru.injent.service.ScheduleGroupService
 import ru.injent.service.copySheet
+import ru.injent.service.mcp.McpCellChange
+import ru.injent.service.mcp.McpCellEdit
+import ru.injent.service.mcp.McpCellError
+import ru.injent.service.mcp.McpFileEdits
+import ru.injent.service.mcp.McpDuplicateGroup
+import ru.injent.service.mcp.McpGroupCopy
+import ru.injent.service.mcp.McpGroupReplacement
+import ru.injent.service.mcp.McpScheduleChange
+import ru.injent.service.mcp.McpScheduleErrors
+import ru.injent.service.mcp.McpScheduleFile
+import ru.injent.service.mcp.McpSavedFileEdits
+import ru.injent.service.validator.GroupHeaderCell
 import ru.injent.service.writeSheetDiff
+import ru.injent.service.validator.CellError
 import ru.injent.service.validator.LegendValidator
 import ru.injent.service.validator.LessonValidator
 import ru.injent.service.validator.SheetValidatorScope
 import ru.injent.service.validator.TeacherValidator
+import ru.injent.service.validator.UNKNOWN_TEACHER_MESSAGE
 import ru.injent.service.validator.groupHeaderCells
-import ru.injent.util.normalizedGroupName
+import ru.injent.util.scheduleGroupIdentity
 import ru.injent.util.removeSpreadsheetExtension
 import ru.injent.util.scheduleFileNameKey
+import ru.injent.web.dto.EditorCellChange
 import ru.injent.web.dto.EditorUpdateRequest
 import ru.injent.web.dto.EditorWorkbook
 import java.io.OutputStream
@@ -47,13 +66,19 @@ class WorkbookRevisionConflictException : IllegalStateException("Файл рас
 class InvalidWorkbookChangesException(message: String) : IllegalArgumentException(message)
 class InvalidScheduleWorkbookException(message: String, cause: Exception) : IllegalArgumentException(message, cause)
 
+internal data class EditorFileState(
+    val file: ScheduleFile,
+    val revision: String?,
+    val errors: Map<Pair<Int, Int>, String>,
+)
+
 class LocalScheduleService(
     directory: Path,
     private val logger: Logger,
     private val ioDispatcher: CoroutineDispatcher,
     legendValidator: LegendValidator,
     lessonValidator: LessonValidator,
-    teacherValidator: TeacherValidator,
+    private val teacherValidator: TeacherValidator,
     private val scheduleGroupService: ScheduleGroupService,
     private val changeTracker: ScheduleChangeTracker,
 ) {
@@ -62,16 +87,23 @@ class LocalScheduleService(
     private val scheduleOperation = Mutex()
     private val workbookAccess = Mutex()
     private val entries = linkedMapOf<String, StoredSchedule>()
-    private val currentFiles = MutableStateFlow<List<SheetsFile>>(emptyList())
+    private val currentFiles = MutableStateFlow<List<ScheduleFile>>(emptyList())
+    private val editorStates = MutableStateFlow<Map<String, EditorFileState>>(emptyMap())
     private val loaded = MutableStateFlow(false)
     private val progress = MutableStateFlow(FileValidationProgress())
     private val groupsVersion = MutableStateFlow(0)
 
-    val files: StateFlow<List<SheetsFile>> = currentFiles.asStateFlow()
+    val files: StateFlow<List<ScheduleFile>> = currentFiles.asStateFlow()
     val filesLoaded: StateFlow<Boolean> = loaded.asStateFlow()
     val processingProgress: FileValidationProgress get() = progress.value
-    val scheduleUpdates: Flow<List<SheetsFile>>
+    val scheduleUpdates: Flow<List<ScheduleFile>>
         get() = merge(files, loaded.map { files.value }, progress.map { files.value }, groupsVersion.map { files.value })
+
+    internal fun editorFileUpdates(fileId: String): Flow<ScheduleFile> =
+        editorUpdates(fileId).map { it.file }
+
+    internal fun editorUpdates(fileId: String): Flow<EditorFileState> =
+        editorStates.mapNotNull { it[fileId] }.distinctUntilChanged()
 
     suspend fun loadFiles(): Result<Unit> = withScheduleOperation {
         resulting("load local schedules") {
@@ -101,6 +133,46 @@ class LocalScheduleService(
 
     suspend fun <T> withScheduleOperation(block: suspend () -> T): T = scheduleOperation.withLock { block() }
 
+    suspend fun revalidateTeacherErrors() {
+        filesLoaded.first { it }
+        withScheduleOperation {
+            val candidates = access {
+                entries.values.filter { entry ->
+                    entry.status == FileStatus.INVALID && entry.errors.any { it.comment == UNKNOWN_TEACHER_MESSAGE }
+                }
+            }
+            if (candidates.isEmpty()) return@withScheduleOperation
+
+            var changed = false
+            progress.value = FileValidationProgress(total = candidates.size)
+            try {
+                candidates.forEachIndexed { index, entry ->
+                    resulting("revalidate teachers in schedule '${entry.id}'") {
+                        access {
+                            val teacherErrors = openWorkbook(store.path(entry)).use { workbook ->
+                                val scope = SheetValidatorScope(workbook.editorSheets().first().validationRows())
+                                with(teacherValidator) { scope.validate() }
+                                scope.getAccumulatedErrors()
+                            }
+                            val errors = entry.errors.filterNot { it.comment == UNKNOWN_TEACHER_MESSAGE } + teacherErrors
+                            if (errors != entry.errors) {
+                                persist(entry.withValidationErrors(errors), entry)
+                                changed = true
+                            }
+                        }
+                    }
+                    progress.value = FileValidationProgress(total = candidates.size, completed = index + 1)
+                }
+            } finally {
+                try {
+                    if (changed) withContext(NonCancellable) { access { publishState() } }
+                } finally {
+                    progress.value = FileValidationProgress()
+                }
+            }
+        }
+    }
+
     suspend fun upload(name: String, file: Path) = withScheduleOperation {
         access {
             check(filesLoaded.value) { "Расписание ещё загружается" }
@@ -124,9 +196,7 @@ class LocalScheduleService(
                     fileIds.distinct().forEach { id ->
                         val existing = entries[id] ?: throw WorkbookNotFoundException()
                         if (existing.status == FileStatus.EMPTY) return@forEach
-                        val deleted = existing.copy(status = FileStatus.EMPTY, modifiedAt = Clock.System.now())
-                        persist(deleted, existing)
-                        syncEntry(deleted)
+                        syncEntry(trashEntry(existing))
                     }
                 } finally {
                     publishState()
@@ -152,58 +222,274 @@ class LocalScheduleService(
     }
 
     suspend fun getEditorWorkbook(fileId: String): EditorWorkbook = access {
-        val entry = activeEntry(fileId)
-        openWorkbook(store.path(entry)).use {
-            it.editorSheets().snapshot(entry.revision, editorErrors(entry))
-        }
+        editorSnapshot(activeEntry(fileId))
     }
 
     suspend fun updateEditorWorkbook(fileId: String, request: EditorUpdateRequest): EditorWorkbook = withScheduleOperation {
-        access {
-            val current = activeEntry(fileId)
-            if (request.revision != current.revision) throw WorkbookRevisionConflictException()
-            if (request.changes.isEmpty()) {
-                return@access openWorkbook(store.path(current)).use {
-                    it.editorSheets().snapshot(current.revision, editorErrors(current))
+        access { editWorkbook(activeEntry(fileId), request) }
+    }
+
+    private fun editWorkbook(
+        current: StoredSchedule,
+        request: EditorUpdateRequest,
+        columns: List<Int> = emptyList(),
+        preserveMergedValues: Boolean = false,
+        onCellChange: ((McpCellChange) -> Unit)? = null,
+        verify: (StoredSchedule) -> Unit = {},
+    ): EditorWorkbook {
+        if (request.revision != current.revision) throw WorkbookRevisionConflictException()
+        val hasChanges = columns.isNotEmpty() || request.changes.isNotEmpty() || request.layoutChanges.isNotEmpty() ||
+            request.formatChanges.isNotEmpty() || request.mergeChange != null
+        if (request.undo) {
+            if (hasChanges) throw InvalidWorkbookChangesException("Отмена должна выполняться отдельно от изменений")
+            return undoEditorChange(current)
+        }
+        if (!hasChanges) return editorSnapshot(current)
+        if (request.mergeChange != null && (columns.isNotEmpty() || request.layoutChanges.isNotEmpty())) {
+            throw InvalidWorkbookChangesException("Объединяйте и разъединяйте ячейки отдельно от изменений размеров листа")
+        }
+        if (request.changes.size > 200_000 || request.layoutChanges.size > 2_000 || request.formatChanges.size > 2_000) {
+            throw InvalidWorkbookChangesException("Слишком много изменений")
+        }
+        val working = store.scratch(".${current.extension}")
+        try {
+            Files.copy(store.path(current), working, REPLACE_EXISTING)
+            return openWorkbook(working, readOnly = false).use { workbook ->
+                val sheets = workbook.editorSheets()
+                val coordinateSet = mutableSetOf<Triple<Int, Int, Int>>()
+                for (change in request.changes) {
+                    if (change.sheet != 0 || !sheets.first().canEdit(change.row, change.col)) {
+                        throw InvalidWorkbookChangesException("Эту ячейку нельзя изменить")
+                    }
+                    if (!coordinateSet.add(Triple(change.sheet, change.row, change.col))) {
+                        throw InvalidWorkbookChangesException("Ячейка указана несколько раз")
+                    }
+                    if (change.text.length > 32_767 || change.text.hasInvalidExcelCharacters()) {
+                        throw InvalidWorkbookChangesException("Текст ячейки слишком длинный или содержит недопустимые символы")
+                    }
+                }
+                var edited = false
+                request.changes.forEach { change ->
+                    val sheet = sheets[change.sheet]
+                    val before = onCellChange?.let { sheet.cellText(change.row, change.col) }
+                    if (sheet.write(change)) {
+                        edited = true
+                        if (before != null) {
+                            onCellChange(McpCellChange(change.row, change.col, cellAddress(change.row, change.col), before, change.text))
+                        }
+                    }
+                }
+                if (sheets.first().applyFormatChanges(request.formatChanges)) edited = true
+                val layoutEdited = when {
+                    columns.isNotEmpty() -> {
+                        sheets.first().deleteColumns(columns, preserveMergedValues)
+                        true
+                    }
+                    request.mergeChange != null -> sheets.first().applyMergeChange(request.mergeChange)
+                    else -> sheets.first().applyLayoutChanges(request.layoutChanges)
+                }
+                if (!edited && !layoutEdited) return sheets.snapshot(current, editorErrors(current.id))
+                if (workbook.any { sheet -> sheet.any { row -> row.any { it.cellType == CellType.FORMULA } } }) {
+                    workbook.forceFormulaRecalculation = true
+                }
+                val updatedSheets = if (layoutEdited) workbook.editorSheets() else sheets
+                val updated = validate(
+                    workbook, updatedSheets,
+                    current.copy(
+                        revision = UUID.randomUUID().toString(),
+                        modifiedAt = Clock.System.now(),
+                        undoRevisions = (current.undoRevisions + current.revision).takeLast(MAX_UNDO_ACTIONS),
+                    ),
+                )
+                verify(updated)
+                persist(updated, current) { path ->
+                    Files.newOutputStream(path).buffered().use(workbook::write)
+                }
+                syncAndPublish(updated)
+                updatedSheets.snapshot(updated, editorErrors(updated.id))
+            }
+        } finally {
+            Files.deleteIfExists(working)
+        }
+    }
+
+    internal suspend fun mcpFiles(): List<McpScheduleFile> = access {
+        requireScheduleLoaded()
+        entries.values.filter { it.status != FileStatus.EMPTY }
+            .sortedByDescending { it.uploadedAt }.map { it.mcpFile() }
+    }
+
+    internal suspend fun mcpErrors(fileId: String, offset: Int, limit: Int): McpScheduleErrors = access {
+        requireScheduleLoaded()
+        val entry = activeEntry(fileId)
+        val errors = editorErrors(entry.id).entries
+            .sortedWith(compareBy({ it.key.first }, { it.key.second }))
+        openWorkbook(store.path(entry)).use { workbook ->
+            val sheet = PoiSheet(workbook.getSheetAt(0))
+            val page = errors.drop(offset).take(limit).map { (position, message) ->
+                val (row, column) = position
+                McpCellError(row, column, cellAddress(row, column), sheet.cellText(row, column), message.lines())
+            }
+            McpScheduleErrors(entry.mcpFile(), sheet.sheet.sheetName, page, errors.size,
+                (offset + page.size).takeIf { it < errors.size })
+        }
+    }
+
+    internal suspend fun mcpEditCells(fileId: String, revision: String, edits: List<McpCellEdit>): McpScheduleChange =
+        withScheduleOperation { applyMcpCellEdits(McpFileEdits(fileId, revision, edits)) }
+
+    internal suspend fun mcpEditCellsBatch(files: List<McpFileEdits>): List<Result<McpSavedFileEdits>> =
+        withScheduleOperation {
+            val results = files.map { file ->
+                try {
+                    Result.success(applyMcpCellEdits(file))
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    Result.failure(error)
                 }
             }
-            if (request.changes.size > 200_000) throw InvalidWorkbookChangesException("Слишком много изменений")
-            val working = store.scratch(".${current.extension}")
-            try {
-                Files.copy(store.path(current), working, REPLACE_EXISTING)
-                openWorkbook(working, readOnly = false).use { workbook ->
-                    val sheets = workbook.editorSheets()
-                    val coordinateSet = mutableSetOf<Triple<Int, Int, Int>>()
-                    for (change in request.changes) {
-                        val sheet = sheets.getOrNull(change.sheet)
-                        if (sheet?.canEdit(change) != true) throw InvalidWorkbookChangesException("Эту ячейку нельзя изменить")
-                        if (!coordinateSet.add(Triple(change.sheet, change.row, change.col))) {
-                            throw InvalidWorkbookChangesException("Ячейка указана несколько раз")
-                        }
-                        if (change.text.length > 32_767 || change.text.hasInvalidExcelCharacters()) {
-                            throw InvalidWorkbookChangesException("Текст ячейки слишком длинный или содержит недопустимые символы")
-                        }
-                    }
-                    var edited = false
-                    request.changes.forEach { change -> if (sheets[change.sheet].write(change)) edited = true }
-                    if (!edited) return@access sheets.snapshot(current.revision, editorErrors(current))
-                    if (workbook.any { sheet -> sheet.any { row -> row.any { it.cellType == CellType.FORMULA } } }) {
-                        workbook.forceFormulaRecalculation = true
-                    }
-                    val updated = validate(
-                        workbook, sheets,
-                        current.copy(revision = UUID.randomUUID().toString(), modifiedAt = Clock.System.now()),
-                    )
-                    persist(updated, current) { path ->
-                        Files.newOutputStream(path).buffered().use(workbook::write)
-                    }
-                    syncAndPublish(updated)
-                    sheets.snapshot(updated.revision, editorErrors(updated))
-                }
-            } finally {
-                Files.deleteIfExists(working)
+            results.map { result ->
+                result.map { change -> McpSavedFileEdits(change, editorErrors(change.file.fileId).size) }
             }
         }
+
+    private suspend fun applyMcpCellEdits(edits: McpFileEdits): McpScheduleChange = access {
+        requireScheduleLoaded()
+        val current = activeEntry(edits.fileId)
+        val changes = mutableListOf<McpCellChange>()
+        val request = EditorUpdateRequest(edits.revision, edits.changes.map { EditorCellChange(0, it.row, it.column, it.value) })
+        val workbook = editWorkbook(current, request, onCellChange = changes::add)
+        val updated = activeEntry(edits.fileId)
+        McpScheduleChange(updated.mcpFile(), edits.revision, cellChanges = changes, removedGroups = removedGroups(current, updated),
+            sheetName = workbook.sheets.first().name)
+    }
+
+    internal suspend fun mcpDeleteColumns(fileId: String, revision: String, columns: List<Int>): McpScheduleChange =
+        withScheduleOperation {
+            access {
+                requireScheduleLoaded()
+                val current = activeEntryAtRevision(fileId, revision)
+                val affectedGroups = readGroupHeaders(current).filter { header ->
+                    columns.any { it in header.column..header.lastColumn }
+                }
+                val workbook = editWorkbook(current, EditorUpdateRequest(revision), columns)
+                val updated = activeEntry(fileId)
+                McpScheduleChange(updated.mcpFile(), revision, deletedColumns = columns.sorted(),
+                    removedGroups = removedGroups(current, updated), sheetName = workbook.sheets.first().name,
+                    affectedGroupHeaders = affectedGroups)
+            }
+        }
+
+    internal suspend fun mcpDuplicateGroups(groupName: String? = null): List<McpDuplicateGroup> = access {
+        requireScheduleLoaded()
+        val freshHeaders = mutableMapOf<String, List<GroupHeaderCell>>()
+        val requestedIdentity = groupName?.scheduleGroupIdentity()
+        activeFilesByGroup().filter { (identity, files) ->
+            files.size > 1 && (requestedIdentity == null || requestedIdentity == identity)
+        }.toSortedMap().map { (identity, files) ->
+            val newest = files.maxOf { it.uploadedAt }
+            McpDuplicateGroup(
+                identity,
+                files.singleOrNull { it.uploadedAt == newest }?.id,
+                files.sortedByDescending { it.uploadedAt }.flatMap { entry ->
+                    freshHeaders.getOrPut(entry.id) { readGroupHeaders(entry) }
+                        .filter { it.name.scheduleGroupIdentity() == identity }
+                        .map { McpGroupCopy(entry.mcpFile(), it) }
+                },
+            )
+        }
+    }
+
+    internal suspend fun mcpResolveDuplicates(fileId: String, revision: String): McpScheduleChange =
+        withScheduleOperation {
+            access {
+                requireScheduleLoaded()
+                val current = activeEntryAtRevision(fileId, revision)
+                val headers = readGroupHeaders(current)
+                val replacements = newerGroupReplacements(current, headers)
+                require(replacements.isNotEmpty()) { "No group in this file has a replacement in a newer file." }
+                val columns = replacements.flatMap { it.removed.column..it.removed.lastColumn }.distinct().sorted()
+                val retained = headers - replacements.map { it.removed }.toSet()
+                require(retained.none { group -> columns.any { it in group.column..group.lastColumn } }) {
+                    "Duplicate columns overlap a retained group."
+                }
+                val workbook = editWorkbook(current, EditorUpdateRequest(revision), columns, preserveMergedValues = true) { updated ->
+                    require(updated.headers.map { it.name } == retained.map { it.name }) {
+                        "Deleting these columns would alter the retained group headers."
+                    }
+                }
+                McpScheduleChange(activeEntry(fileId).mcpFile(), revision, deletedColumns = columns,
+                    removedGroups = replacements.map { it.removed.name }.distinct(), replacements = replacements,
+                    sheetName = workbook.sheets.first().name, affectedGroupHeaders = replacements.map { it.removed })
+            }
+        }
+
+    internal suspend fun mcpDeleteFile(fileId: String, revision: String): McpScheduleChange = withScheduleOperation {
+        access {
+            requireScheduleLoaded()
+            val current = activeEntryAtRevision(fileId, revision)
+            val headers = readGroupHeaders(current)
+            val replacements = newerGroupReplacements(current, headers)
+            require(replacements.size == headers.size) { "This file still contains groups without a newer replacement." }
+            val deleted = trashEntry(current)
+            syncAndPublish(deleted)
+            McpScheduleChange(deleted.mcpFile(), revision, removedGroups = headers.map { it.name }.distinct(),
+                replacements = replacements, deletedFile = true)
+        }
+    }
+
+    private fun activeEntryAtRevision(fileId: String, revision: String): StoredSchedule =
+        activeEntry(fileId).also { if (it.revision != revision) throw WorkbookRevisionConflictException() }
+
+    private fun trashEntry(entry: StoredSchedule): StoredSchedule =
+        entry.copy(status = FileStatus.EMPTY, modifiedAt = Clock.System.now()).also { persist(it, entry) }
+
+    private fun requireScheduleLoaded() = check(loaded.value) { "Schedule files are still loading." }
+
+    private fun readGroupHeaders(entry: StoredSchedule): List<GroupHeaderCell> = openWorkbook(store.path(entry)).use {
+        SheetValidatorScope(PoiSheet(it.getSheetAt(0)).validationRows()).groupHeaderCells()
+    }
+
+    private fun newerGroupReplacements(current: StoredSchedule, headers: List<GroupHeaderCell>): List<McpGroupReplacement> {
+        val filesByGroup = activeFilesByGroup()
+        return headers.mapNotNull { header ->
+            val identity = header.name.scheduleGroupIdentity()
+            val candidates = filesByGroup[identity].orEmpty().filter { it.uploadedAt > current.uploadedAt }
+            val newest = candidates.maxOfOrNull { it.uploadedAt } ?: return@mapNotNull null
+            val keep = candidates.singleOrNull { it.uploadedAt == newest } ?: return@mapNotNull null
+            val keepName = keep.headers.first { it.name.scheduleGroupIdentity() == identity }.name
+            McpGroupReplacement(header, keep.mcpFile(), keepName)
+        }
+    }
+
+    private fun removedGroups(before: StoredSchedule, after: StoredSchedule): List<String> =
+        (before.headers.map { it.name }.toSet() - after.headers.map { it.name }.toSet()).toList()
+
+    private fun StoredSchedule.mcpFile() = McpScheduleFile(id, name, revision, uploadedAt, status,
+        if (status == FileStatus.EMPTY) emptyList() else headers.map { it.name }.distinct())
+
+    private fun cellAddress(row: Int, column: Int): String = CellReference(row, column).formatAsString()
+
+    private fun editorSnapshot(entry: StoredSchedule): EditorWorkbook = openWorkbook(store.path(entry)).use {
+        it.editorSheets().snapshot(entry, editorErrors(entry.id))
+    }
+
+    private fun undoEditorChange(current: StoredSchedule): EditorWorkbook {
+        val revision = current.undoRevisions.lastOrNull() ?: return editorSnapshot(current)
+        val source = store.path(current, revision)
+        val (restored, snapshot) = openWorkbook(source).use { workbook ->
+            val sheets = workbook.editorSheets()
+            val restored = validate(workbook, sheets, current.copy(
+                revision = UUID.randomUUID().toString(),
+                modifiedAt = Clock.System.now(),
+                undoRevisions = current.undoRevisions.dropLast(1),
+            ))
+            restored to sheets.snapshot(restored, editorErrors(restored, activeFilesByGroup()))
+        }
+        persist(restored, current) { target -> Files.copy(source, target, REPLACE_EXISTING) }
+        syncAndPublish(restored)
+        return snapshot
     }
 
     suspend fun refreshScheduleGroups(): Result<Unit> = resulting("sync schedule groups") {
@@ -220,8 +506,9 @@ class LocalScheduleService(
         groupsVersion.value++
     }
 
-    suspend fun markScheduleApproved(sentFiles: List<SheetsFile>, activeFileIds: Set<String>) = access {
+    suspend fun markScheduleApproved(sentFiles: List<ScheduleFile>, activeFileIds: Set<String>) = access {
         val fingerprints = sentFiles.associate { it.fileId to requireNotNull(it.contentFingerprint) }
+        scheduleGroupService.deleteSupersededFileGroups(entries.keys)
         changeTracker.approve(fingerprints, activeFileIds)
         publishState()
     }
@@ -332,14 +619,14 @@ class LocalScheduleService(
     private fun validate(workbook: Workbook, sheets: List<PoiSheet>, entry: StoredSchedule): StoredSchedule {
         val scope = SheetValidatorScope(sheets.first().validationRows())
         validators.forEach { validator -> with(validator) { scope.validate() } }
-        val errors = scope.getAccumulatedErrors()
-        return entry.copy(
-            status = if (errors.isEmpty()) FileStatus.VALID else FileStatus.INVALID,
+        return entry.withValidationErrors(scope.getAccumulatedErrors()).copy(
             fingerprint = workbook.scheduleFingerprint(entry.name),
             headers = scope.groupHeaderCells(),
-            errors = errors,
         )
     }
+
+    private fun StoredSchedule.withValidationErrors(errors: List<CellError>): StoredSchedule =
+        copy(status = if (errors.isEmpty()) FileStatus.VALID else FileStatus.INVALID, errors = errors)
 
     private fun syncAndPublish(entry: StoredSchedule) {
         try {
@@ -376,35 +663,47 @@ class LocalScheduleService(
     }
 
     private fun publishState() {
-        val active = entries.values.filter { it.status != FileStatus.EMPTY }
-        val filesByGroup = active.flatMap { entry ->
-            entry.headers.map { it.name.normalizedGroupName() to entry.id }
-        }.groupBy({ it.first }, { it.second })
-        currentFiles.value = entries.values.map { entry ->
+        val filesByGroup = activeFilesByGroup()
+        val files = entries.values.map { entry ->
             val groups = if (entry.status == FileStatus.EMPTY) emptyList() else entry.headers
                 .map { it.name }.distinct().filter { group ->
-                    filesByGroup[group.normalizedGroupName()].orEmpty().distinct().size > 1
+                    filesByGroup[group.scheduleGroupIdentity()].orEmpty().size > 1
                 }.sorted()
-            SheetsFile(
+            ScheduleFile(
                 entry.id, entry.name, entry.modifiedAt, entry.uploadedAt, entry.status, false,
                 contentFingerprint = entry.fingerprint,
                 hasChanges = changeTracker.isChanged(entry.id, entry.fingerprint),
                 conflictGroups = groups,
             )
         }
+        editorStates.value = files.associate { file ->
+            val entry = entries.getValue(file.fileId)
+            file.fileId to EditorFileState(
+                file,
+                entry.revision.takeIf { entry.status != FileStatus.EMPTY },
+                if (entry.status == FileStatus.EMPTY) emptyMap() else editorErrors(entry, filesByGroup),
+            )
+        }
+        currentFiles.value = files
     }
 
-    private fun editorErrors(entry: StoredSchedule): Map<Pair<Int, Int>, String> {
+    private fun editorErrors(fileId: String): Map<Pair<Int, Int>, String> =
+        editorStates.value[fileId]?.errors.orEmpty()
+
+    private fun activeFilesByGroup(): Map<String, List<StoredSchedule>> = entries.values.asSequence()
+        .filter { it.status != FileStatus.EMPTY }
+        .flatMap { entry -> entry.headers.map { it.name.scheduleGroupIdentity() }.distinct().map { it to entry } }
+        .groupBy({ it.first }, { it.second })
+
+    private fun editorErrors(entry: StoredSchedule, filesByGroup: Map<String, List<StoredSchedule>>): Map<Pair<Int, Int>, String> {
         val errors = entry.errors.groupBy { it.rowIdx to it.colIdx }
             .mapValues { (_, errors) -> errors.map { it.comment }.distinct().joinToString("\n") }
             .toMutableMap()
-        val otherFiles = entries.values.filter { it.id != entry.id && it.status != FileStatus.EMPTY }
         for (header in entry.headers) {
-            val name = header.name.normalizedGroupName()
-            val duplicates = otherFiles.filter { file -> file.headers.any { it.name.normalizedGroupName() == name } }
+            val duplicates = filesByGroup[header.name.scheduleGroupIdentity()].orEmpty().filter { it.id != entry.id }
                 .map { it.name }.distinct().sorted()
             if (duplicates.isNotEmpty()) {
-                val message = "Такая группа уже есть в файле ${duplicates.joinToString(", ")}"
+                val message = GROUP_CONFLICT_NOTE_PREFIX + duplicates.joinToString(", ")
                 errors.merge(header.row to header.column, message) { existing, duplicate -> "$existing\n$duplicate" }
             }
         }

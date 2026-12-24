@@ -27,7 +27,7 @@ onBeforeUnmount(() => observer?.disconnect())
 </script>
 
 <template>
-  <div ref="viewport" class="virtual-list" @scroll.passive="scrollTop = $event.target.scrollTop">
+  <m3e-action-list ref="viewport" variant="standard" class="virtual-list" @scroll.passive="scrollTop = $event.target.scrollTop">
     <div class="virtual-list-space" :style="{ height: `${items.length * itemHeight}px` }">
       <div
         v-for="(item, offset) in visible"
@@ -38,5 +38,12 @@ onBeforeUnmount(() => observer?.disconnect())
         <slot :item="item" :index="start + offset" />
       </div>
     </div>
-  </div>
+  </m3e-action-list>
 </template>
+
+<style scoped>
+.virtual-list {
+  display: block;
+  --m3e-list-item-container-color: transparent;
+}
+</style>

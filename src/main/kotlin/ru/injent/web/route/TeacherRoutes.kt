@@ -10,19 +10,37 @@ import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.put
+import io.ktor.server.sse.heartbeat
+import io.ktor.server.sse.sse
+import kotlinx.serialization.json.Json
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import ru.injent.domain.Teacher
 import ru.injent.service.teacher.TeacherService
+import ru.injent.service.workbook.LocalScheduleService
 import ru.injent.web.dto.ApiError
 import ru.injent.web.dto.DeleteTeachersRequest
 import ru.injent.web.dto.TeacherInput
 import ru.injent.web.dto.toView
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Маршруты управления базой данных преподавателей.
  */
-fun Routing.teachersPage(teacherService: TeacherService) {
+fun Routing.teachersPage(
+    teacherService: TeacherService,
+    scheduleService: LocalScheduleService,
+    applicationScope: CoroutineScope,
+) {
     get("/api/teachers") {
         call.respond(teacherService.getAll().map(Teacher::toView))
+    }
+
+    sse("/api/teachers/events") {
+        heartbeat { period = 15.seconds }
+        teacherService.updates.collect { teachers ->
+            send(data = Json.encodeToString(teachers.map(Teacher::toView)), event = "teachers")
+        }
     }
 
     post("/api/teachers") {
@@ -33,6 +51,7 @@ fun Routing.teachersPage(teacherService: TeacherService) {
         }
 
         val id = teacherService.create(input.lastName, input.firstName, input.middleName, input.departments)
+        applicationScope.launch { scheduleService.revalidateTeacherErrors() }
         call.respond(HttpStatusCode.Created, teacherService.getAll().first { it.id == id }.toView())
     }
 

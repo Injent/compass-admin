@@ -12,7 +12,9 @@ plugins {
 dependencyResolutionManagement {
     repositories {
         mavenCentral()
-        google()
+        google {
+            content { includeGroupByRegex("androidx\\..*") }
+        }
     }
     versionCatalogs {
         create("ktorLibs").from("io.ktor:ktor-version-catalog:3.5.0")

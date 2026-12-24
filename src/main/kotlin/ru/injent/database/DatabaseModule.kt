@@ -10,6 +10,8 @@ import ru.injent.service.ScheduleChangeTracker
 import ru.injent.service.ScheduleGroupService
 import ru.injent.service.config.FinSupportSettingsService
 import ru.injent.service.config.ServerSettingsStore
+import ru.injent.service.mcp.McpAccessStore
+import ru.injent.service.mcp.McpAuditTable
 
 /**
  * Koin-модуль базы данных и инициализации Exposed.
@@ -23,12 +25,13 @@ val databaseModule = module {
     }
     singleOf(::ScheduleGroupService)
     singleOf(::ScheduleChangeTracker)
+    singleOf(::McpAccessStore)
     single { ServerSettingsStore(get()) } onClose { it?.close() }
     single { FinSupportSettingsService(get<ServerSettingsStore>().preferences) }
 }
 
 private fun initializeDatabase(database: Database) {
     transaction(database) {
-        SchemaUtils.create(TeachersTable, ScheduleGroupsTable, ScheduleFileApprovalsTable, ServerSettingsTable)
+        SchemaUtils.create(TeachersTable, ScheduleGroupsTable, ScheduleFileApprovalsTable, ScheduleReviewTable, ServerSettingsTable, McpAuditTable)
     }
 }

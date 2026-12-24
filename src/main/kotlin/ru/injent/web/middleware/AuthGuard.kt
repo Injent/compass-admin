@@ -12,12 +12,20 @@ import io.ktor.server.request.uri
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondRedirect
+import io.ktor.util.AttributeKey
 import ru.injent.service.auth.AuthService
 import ru.injent.service.config.Access
 import java.net.URLEncoder
 
 const val SCHEDULE_CONFIG_PATH = "/api/schedules/config"
 const val SCHEDULE_CONFIG_API_KEY_HEADER = "X-Api-Key"
+internal const val SITE_UPDATES_PATH = "/api/siteUpdates"
+internal const val MCP_ENDPOINT = "/mcp"
+
+private val authenticatedRoleKey = AttributeKey<Access.Role>("AuthenticatedRole")
+
+internal val ApplicationCall.authenticatedRole: Access.Role?
+    get() = attributes.getOrNull(authenticatedRoleKey)
 
 /**
  * Устанавливает перехватчик проверки авторизации для защиты эндпоинтов.
@@ -26,7 +34,7 @@ fun Application.installAuthGuard(authService: AuthService, scheduleApiKey: Strin
     intercept(ApplicationCallPipeline.Plugins) {
         val path = call.request.path()
 
-        if (path == SCHEDULE_CONFIG_PATH) {
+        if (path == SCHEDULE_CONFIG_PATH || path == SITE_UPDATES_PATH) {
             if (scheduleApiKey.isNullOrBlank() || call.request.headers[SCHEDULE_CONFIG_API_KEY_HEADER] != scheduleApiKey) {
                 call.respond(HttpStatusCode.Unauthorized)
                 finish()
@@ -34,7 +42,7 @@ fun Application.installAuthGuard(authService: AuthService, scheduleApiKey: Strin
             return@intercept
         }
 
-        if (path.isPublicAuthPath()) return@intercept
+        if (path == MCP_ENDPOINT || path.isPublicAuthPath()) return@intercept
 
         val user = authService.authenticate(call)
         if (user == null) {
@@ -48,6 +56,7 @@ fun Application.installAuthGuard(authService: AuthService, scheduleApiKey: Strin
             finish()
             return@intercept
         }
+        call.attributes.put(authenticatedRoleKey, user.role)
 
         if (user.role == Access.Role.PROFKOM) {
             if (path == "/") {
@@ -63,7 +72,8 @@ fun Application.installAuthGuard(authService: AuthService, scheduleApiKey: Strin
         }
 
         if (((path == "/finsupport" || path == "/api/finsupport" || path.startsWith("/api/finsupport/")) && user.role !in setOf(Access.Role.PROFKOM, Access.Role.SUPERUSER)) ||
-            (path.startsWith("/config") && user.role != Access.Role.SUPERUSER)) {
+            ((path.startsWith("/config") || path == "/mcp/settings" ||
+                path == "/api/mcp" || path.startsWith("/api/mcp/")) && user.role != Access.Role.SUPERUSER)) {
             call.respond(HttpStatusCode.Forbidden)
             finish()
         }

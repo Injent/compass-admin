@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { api } from '../api'
 import VirtualList from '../components/VirtualList.vue'
 
@@ -13,6 +13,8 @@ const selected = ref(new Set())
 const editor = ref()
 const draft = ref(emptyTeacher())
 const initialDraft = ref('')
+let events
+let receivedUpdates = false
 
 const filtered = computed(() => {
   const query = search.value.trim().toLocaleLowerCase('ru')
@@ -24,7 +26,10 @@ function emptyTeacher() {
   return { id: null, lastName: '', firstName: '', middleName: '', departments: '' }
 }
 async function load() {
-  try { teachers.value = await api('/api/teachers') }
+  try {
+    const result = await api('/api/teachers')
+    if (!receivedUpdates) teachers.value = result
+  }
   catch (cause) { error.value = cause.message }
   finally { loading.value = false }
 }
@@ -79,7 +84,17 @@ async function removeSelected() {
   finally { busy.value = false }
 }
 
-onMounted(load)
+onMounted(() => {
+  load()
+  events = new EventSource('/api/teachers/events')
+  events.addEventListener('teachers', event => {
+    receivedUpdates = true
+    teachers.value = JSON.parse(event.data)
+    loading.value = false
+    selected.value = new Set([...selected.value].filter(id => teachers.value.some(teacher => teacher.id === id)))
+  })
+})
+onBeforeUnmount(() => events?.close())
 </script>
 
 <template>
@@ -105,7 +120,7 @@ onMounted(load)
         <div class="table-heading teacher-grid"><span>№</span><b>ФИО</b><span /></div>
         <m3e-divider />
         <div v-if="loading" class="empty-state"><m3e-circular-progress-indicator indeterminate /></div>
-        <VirtualList v-else-if="filtered.length" :items="filtered" :item-height="48" class="page-virtual-list">
+        <VirtualList v-else-if="filtered.length" :items="filtered" :item-height="48" class="page-virtual-list" aria-label="Преподаватели">
           <template #default="{ item: teacher, index }">
             <m3e-list-action class="virtual-action" @click="deleteMode ? toggle(teacher.id) : openEditor(teacher)">
               <div class="teacher-grid">

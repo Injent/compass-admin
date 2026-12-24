@@ -117,10 +117,10 @@ internal fun SheetValidatorScope.groupHeaderCells(): List<GroupHeaderCell> =
             val subheaders = rows.getOrNull(subheaderRowIdx ?: -1).orEmpty()
                 .filter { it.colIdx in header.colIdx..header.endColIdx && !it.value.isNullOrBlank() }
             if (subheaders.isEmpty()) {
-                listOf(GroupHeaderCell(header.value.orEmpty(), header.rowIdx, header.colIdx))
+                listOf(GroupHeaderCell(header.value.orEmpty(), header.rowIdx, header.colIdx, header.endColIdx))
             } else {
                 subheaders.map { cell ->
-                    GroupHeaderCell(combineGroupName(header.value.orEmpty(), cell.value.orEmpty()), cell.rowIdx, cell.colIdx)
+                    GroupHeaderCell(combineGroupName(header.value.orEmpty(), cell.value.orEmpty()), cell.rowIdx, cell.colIdx, cell.endColIdx)
                 }
             }
         }

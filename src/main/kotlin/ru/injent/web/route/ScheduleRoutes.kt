@@ -22,12 +22,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import ru.injent.domain.FileStatus
-import ru.injent.domain.SheetsFile
+import ru.injent.domain.ScheduleFile
 import ru.injent.service.config.AppConfig
 import ru.injent.service.workbook.LocalScheduleService
 import ru.injent.util.XlsxContentType
@@ -36,11 +38,12 @@ import ru.injent.util.contentDisposition
 import ru.injent.util.ensureXlsxExtension
 import ru.injent.util.scheduleArchiveFileName
 import ru.injent.util.withInvalidPrefix
-import ru.injent.web.dto.ScheduleUploadState
+import ru.injent.web.dto.ApiError
 import ru.injent.web.dto.DeleteScheduleRequest
 import ru.injent.web.dto.ScheduleApprovalPreview
 import ru.injent.web.dto.ScheduleApprovalState
 import ru.injent.web.dto.ScheduleApprovalStatus
+import ru.injent.web.dto.ScheduleUploadState
 import ru.injent.web.dto.scheduleView
 import kotlin.time.Duration.Companion.seconds
 
@@ -109,7 +112,14 @@ fun Routing.schedulePage(
 
     post("/api/schedule/delete") {
         val requestedIds = call.receive<DeleteScheduleRequest>().ids.distinct()
-        val existingIds = scheduleService.files.value.map(SheetsFile::fileId).toSet()
+        if (requestedIds.isNotEmpty() && !scheduleService.filesLoaded.value) {
+            val loaded = withTimeoutOrNull(10.seconds) { scheduleService.filesLoaded.first { it } }
+            if (loaded == null) {
+                call.respond(HttpStatusCode.ServiceUnavailable, ApiError("Расписание ещё загружается"))
+                return@post
+            }
+        }
+        val existingIds = scheduleService.files.value.map(ScheduleFile::fileId).toSet()
         val fileIds = requestedIds.filter(existingIds::contains)
         val error = if (fileIds.isEmpty()) {
             "Выберите файлы для удаления"
@@ -170,7 +180,7 @@ fun Routing.schedulePage(
         call.respond(
             ScheduleApprovalPreview(
                 groupsToRemove = scheduleService.groupsToRemove(),
-                duplicateGroups = files.flatMap(SheetsFile::conflictGroups).distinct().sorted(),
+                duplicateGroups = files.flatMap(ScheduleFile::conflictGroups).distinct().sorted(),
             )
         )
     }

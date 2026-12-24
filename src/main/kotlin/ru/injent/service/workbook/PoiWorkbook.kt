@@ -30,6 +30,9 @@ import java.security.MessageDigest
 import kotlin.math.roundToInt
 import ru.injent.service.validator.Cell as ValidationCell
 
+internal const val GROUP_CONFLICT_NOTE_PREFIX = "Такая группа уже есть в файле "
+private const val LEGACY_VALIDATION_FILL = "#f4c6c3"
+
 internal class PoiSheet(val sheet: Sheet) {
     val merges: List<CellRangeAddress> = sheet.mergedRegions
     private val comments = sheet.cellComments
@@ -63,11 +66,16 @@ internal class PoiSheet(val sheet: Sheet) {
     private val formatter = DataFormatter().apply { setUseCachedValuesForFormulaCells(true) }
     private val styles = mutableMapOf<Short, EditorCellStyle>()
 
-    fun validationRows(): List<List<ValidationCell>> = List(rowCount) { row ->
+    fun validationRows(): List<List<ValidationCell>> {
+        if (!::mergedCells.isInitialized) indexMergedCells()
+        return List(rowCount, ::validationRow)
+    }
+
+    private fun validationRow(row: Int): List<ValidationCell> {
         val physicalRow = sheet.getRow(row)
         val columns = maxOf(physicalRow?.lastCellNum?.toInt() ?: 0, 0)
         val mergedColumns = (lastMergeColumnByRow[row] ?: -1) + 1
-        List(maxOf(columns, mergedColumns)) { col ->
+        return List(maxOf(columns, mergedColumns)) { col ->
             val cell = physicalRow?.getCell(col)
             val merge = mergeOrigins[row to col]
             val style = formatAt(row, col)
@@ -77,7 +85,7 @@ internal class PoiSheet(val sheet: Sheet) {
                 colIdx = col,
                 endRowIdx = merge?.lastRow ?: row,
                 endColIdx = merge?.lastColumn ?: col,
-                rawValue = cell?.let(formatter::formatCellValue),
+                rawValue = cell?.takeUnless { isCovered(row, col) }?.let(formatter::formatCellValue),
                 isRedText = style?.fontColor?.substring(1, 3)?.toInt(16)?.let { it >= 230 } ?: false,
                 isBoldText = style?.bold ?: false,
                 borders = borders?.let {
@@ -112,44 +120,56 @@ internal class PoiSheet(val sheet: Sheet) {
             merges = merges.map { EditorMerge(it.firstRow, it.firstColumn, it.lastRow - it.firstRow + 1, it.lastColumn - it.firstColumn + 1) },
             cells = positions.map { (row, col) ->
                 val cell = sheet.getRow(row)?.getCell(col)
+                val note = comments[CellAddress(row, col)]?.string?.string
+                val style = formatAt(row, col)?.withGeneralAlignment(cell)
+                // Older exports stored the duplicate-group warning and fill in the workbook itself.
+                val legacyConflict = note?.startsWith(GROUP_CONFLICT_NOTE_PREFIX) == true
                 EditorCell(
                     row = row,
                     col = col,
                     text = formatter.formatCellValue(cell),
-                    editable = !isFormula(cell),
-                    note = comments[CellAddress(row, col)]?.string?.string,
+                    editable = cell?.isPartOfArrayFormulaGroup != true,
+                    note = note.takeUnless { legacyConflict },
                     error = errors[row to col],
-                    style = formatAt(row, col)?.withGeneralAlignment(cell),
+                    style = if (legacyConflict && style?.backgroundColor == LEGACY_VALIDATION_FILL) {
+                        style.copy(backgroundColor = null)
+                    } else style,
                 )
             }
         )
     }
 
-    fun canEdit(change: EditorCellChange): Boolean {
-        val row = change.row
-        val col = change.col
+    fun canEdit(row: Int, col: Int): Boolean {
         if (row !in 0 until rowCount || col !in 0 until columnCount) return false
-        if (isFormula(sheet.getRow(row)?.getCell(col))) return false
-        return mergedCells[row * columnCount + col].toInt() != 2
+        if (sheet.getRow(row)?.getCell(col)?.isPartOfArrayFormulaGroup == true) return false
+        return !isCovered(row, col)
     }
+
+    private fun isCovered(row: Int, col: Int): Boolean = mergedCells[row * columnCount + col].toInt() == 2
+
+    fun cellText(row: Int, column: Int): String = formatter.formatCellValue(sheet.getRow(row)?.getCell(column))
 
     fun write(change: EditorCellChange): Boolean {
         val existing = sheet.getRow(change.row)?.getCell(change.col)
-        if (formatter.formatCellValue(existing) == change.text) return false
+        if (cellText(change.row, change.col) == change.text) return false
 
-        val row = sheet.getRow(change.row) ?: sheet.createRow(change.row)
-        val cell = existing ?: row.createCell(change.col).also {
-            (row.rowStyle ?: sheet.getColumnStyle(change.col))?.let { style -> it.cellStyle = style }
-        }
+        val cell = existing ?: getOrCreateCell(change.row, change.col)
         // POI leaves the old inline text in place if setCellValue is used directly.
-        if (change.text.isEmpty() || cell is XSSFCell && cell.ctCell.t == STCellType.INLINE_STR) {
+        if (change.text.isEmpty() || cell.cellType == CellType.FORMULA || cell is XSSFCell && cell.ctCell.t == STCellType.INLINE_STR) {
             cell.setBlank()
         }
         if (change.text.isNotEmpty()) cell.setCellValue(change.text)
         return true
     }
 
-    private fun isFormula(cell: Cell?) = cell?.cellType == CellType.FORMULA || cell?.isPartOfArrayFormulaGroup == true
+    fun getOrCreateCell(row: Int, col: Int): Cell {
+        val physicalRow = sheet.getRow(row) ?: sheet.createRow(row)
+        return physicalRow.getCell(col) ?: physicalRow.createCell(col).also {
+            (physicalRow.rowStyle ?: sheet.getColumnStyle(col))?.let { style -> it.cellStyle = style }
+        }
+    }
+
+    fun mergeStartingAt(row: Int, col: Int): CellRangeAddress? = mergeOrigins[row to col]
 
     private fun baseStyle(row: Int, col: Int): EditorCellStyle? {
         val physicalRow = sheet.getRow(row)
@@ -182,8 +202,8 @@ internal fun Workbook.editorSheets(): List<PoiSheet> {
     return sheets
 }
 
-internal fun List<PoiSheet>.snapshot(revision: String, errors: Map<Pair<Int, Int>, String>): EditorWorkbook =
-    EditorWorkbook(revision, mapIndexed { index, sheet -> sheet.editorSheet(if (index == 0) errors else emptyMap()) })
+internal fun List<PoiSheet>.snapshot(entry: StoredSchedule, errors: Map<Pair<Int, Int>, String>): EditorWorkbook =
+    EditorWorkbook(entry.revision, listOf(first().editorSheet(errors)), entry.undoRevisions.size)
 
 private fun EditorCellStyle.withGeneralAlignment(cell: Cell?): EditorCellStyle {
     if (horizontalAlign != null || cell == null) return this
@@ -228,6 +248,13 @@ private fun Workbook.editorStyle(style: CellStyle): EditorCellStyle {
                 ?: cssColor(xssf?.fillForegroundXSSFColor, style.fillForegroundColor)
         },
         bold = font.bold,
+        fontSizePt = (font.fontHeight.toInt() and 0xffff) / 20.0,
+        fontFamily = font.fontName,
+        rotation = when (val rotation = style.rotation.toInt()) {
+            in -90..90 -> -rotation
+            in 91..180 -> rotation - 90
+            else -> 0
+        },
         wrap = style.wrapText,
         horizontalAlign = when (style.alignment) {
             HorizontalAlignment.LEFT -> "left"
@@ -245,7 +272,7 @@ private fun Workbook.editorStyle(style: CellStyle): EditorCellStyle {
     )
 }
 
-private fun Workbook.cssColor(color: XSSFColor?, index: Short): String? {
+internal fun Workbook.cssColor(color: XSSFColor?, index: Short): String? {
     val channels = when (this) {
         is HSSFWorkbook -> customPalette.getColor(index)?.triplet?.map(Short::toInt)
         is XSSFWorkbook -> {
@@ -256,7 +283,7 @@ private fun Workbook.cssColor(color: XSSFColor?, index: Short): String? {
             }
         }
         else -> null
-    } ?: return null
+    }?.takeIf { it.size == 3 } ?: return null
     return channels.joinToString(prefix = "#", separator = "") { "%02x".format(it) }
 }
 

@@ -7,7 +7,7 @@ import kotlin.time.Instant
  * Доменное представление файла таблиц расписания.
  */
 @Serializable
-data class SheetsFile(
+data class ScheduleFile(
     val fileId: String,
     val name: String,
     val modifiedTime: Instant,

@@ -135,6 +135,19 @@ class ScheduleGroupService(
                 ScheduleGroupsTable.deleteWhere { ScheduleGroupsTable.id eq row[ScheduleGroupsTable.id] }
             }
     }
+
+    internal fun deleteSupersededFileGroups(managedFileIds: Set<String>) = transaction(database) {
+        val rows = ScheduleGroupsTable.selectAll().toList()
+        val retainedNames = rows.asSequence()
+            .filter { it[ScheduleGroupsTable.syncStatus] == SCHEDULE_GROUP_SYNC_STATUS_ACTIVE && it[ScheduleGroupsTable.fileId] in managedFileIds }
+            .map { it[ScheduleGroupsTable.normalizedName] }.toSet()
+        for (row in rows) {
+            if (row[ScheduleGroupsTable.syncStatus] == SCHEDULE_GROUP_SYNC_STATUS_DELETE_PENDING &&
+                row[ScheduleGroupsTable.fileId] in managedFileIds && row[ScheduleGroupsTable.normalizedName] in retainedNames) {
+                ScheduleGroupsTable.deleteWhere { ScheduleGroupsTable.id eq row[ScheduleGroupsTable.id] }
+            }
+        }
+    }
 }
 
 /**

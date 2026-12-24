@@ -1,0 +1,7 @@
+<#ftl output_format="HTML">
+<span class="editor-document-status" data-state="${file.status}" data-revision="${revision!''}">
+  <m3e-shape class="file-status-badge" name="${file.statusShape}" aria-hidden="true">
+    <span class="status-icon"><m3e-icon name="${file.icon}" variant="rounded" filled></m3e-icon></span>
+  </m3e-shape>
+  <span class="editor-status-text">${file.statusText}</span>
+</span>

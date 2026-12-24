@@ -1,5 +1,6 @@
 package ru.injent.web.route
 
+import freemarker.template.Configuration
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.call
@@ -11,10 +12,9 @@ import io.ktor.server.routing.Routing
 import io.ktor.server.routing.get
 import io.ktor.server.routing.put
 import io.ktor.server.routing.route
+import io.ktor.server.sse.heartbeat
 import io.ktor.server.sse.sse
 import io.ktor.utils.io.readBuffer
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.io.readString
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -26,13 +26,14 @@ import ru.injent.service.workbook.WorkbookRevisionConflictException
 import ru.injent.web.dto.ApiError
 import ru.injent.web.dto.EditorUpdateRequest
 import ru.injent.web.dto.fileModel
+import kotlin.time.Duration.Companion.seconds
 
 private const val MAX_EDITOR_UPDATE_BYTES = 16 * 1024 * 1024
 
 /**
  * Страница редактора, чтение и сохранение книги, поток статусов проверки.
  */
-fun Routing.editorPage(scheduleService: LocalScheduleService) {
+fun Routing.editorPage(scheduleService: LocalScheduleService, templateConfiguration: Configuration) {
     get("/schedule/editor/{fileId}") {
         val fileId = call.parameters["fileId"].orEmpty()
         val file = scheduleService.files.value.find { it.fileId == fileId && it.status != FileStatus.EMPTY }
@@ -80,13 +81,16 @@ fun Routing.editorPage(scheduleService: LocalScheduleService) {
     }
 
     sse("/schedule/status/sse/{fileId}") {
+        heartbeat { period = 15.seconds }
         val fileId = call.parameters["fileId"].orEmpty()
 
-        scheduleService.files
-            .mapNotNull { files -> files.find { it.fileId == fileId } }
-            .collectLatest { file ->
+        scheduleService.editorUpdates(fileId)
+            .collect { state ->
                 send(
-                    data = renderTemplate("schedule/status_snackbar.html", fileModel(file)),
+                    data = templateConfiguration.renderTemplate(
+                        "schedule/editor_status.html",
+                        fileModel(state.file) + ("revision" to state.revision.orEmpty()),
+                    ),
                     event = "StatusUpdate"
                 )
             }

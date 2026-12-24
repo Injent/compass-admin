@@ -1,3 +1,5 @@
+@import './fileStatus.css';
+
 :root { --md-sys-color-background: var(--md-sys-color-surface-container-low); color-scheme: light; }
 html, body, #app { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 body { font-family: Roboto, sans-serif; }
@@ -21,10 +23,32 @@ button, input { font: inherit; }
 .success-message { color: #0d5224; background: #d7f8df; }
 .table-heading { box-sizing: border-box; flex: none; min-height: 48px; align-items: center; padding: 0 16px; color: var(--md-sys-color-on-surface-variant); font-size: 14px; }
 .schedule-grid { display: grid; grid-template-columns: 38px minmax(180px, 1fr) 160px 160px 128px; align-items: center; gap: 12px; width: 100%; min-width: 0; }
+.schedule-pane { --schedule-row-padding: 16px; }
+.schedule-heading { overflow: hidden; padding-inline: var(--schedule-row-padding); }
+.schedule-heading, .schedule-files { scrollbar-gutter: stable; }
+.schedule-file-action {
+  --m3e-list-item-leading-space: var(--schedule-row-padding);
+  --m3e-list-item-trailing-space: var(--schedule-row-padding);
+}
+.schedule-sort-button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  align-self: stretch;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-weight: 700;
+  text-align: start;
+  cursor: pointer;
+}
+.schedule-sort-button m3e-icon { --m3e-icon-size: 1em; flex: none; }
+.schedule-sort-button:focus-visible { outline-offset: -2px; }
 .teacher-grid { display: grid; grid-template-columns: 48px minmax(220px, 1fr) 48px; align-items: center; gap: 12px; width: 100%; }
 .file-name { display: flex; align-items: center; gap: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-name small { overflow: hidden; color: var(--md-sys-color-error); text-overflow: ellipsis; }
-.status-icon { display: grid; width: 100%; height: 100%; place-items: center; color: white; font-size: 19px; }
 .page-virtual-list { flex: 1; min-height: 0; }
 .virtual-list { overflow: auto; contain: strict; }
 .virtual-list-space { position: relative; width: 100%; }
@@ -61,17 +85,8 @@ m3e-nav-rail { flex-shrink: 0; --m3e-nav-rail-top-space: 12px; }
 .app-content, .schedule-header { box-sizing: border-box; }
 m3e-nav-item .nav-item-label { transition: margin-left 0.2s ease-in-out; }
 m3e-nav-item[orientation="horizontal"] .nav-item-label { margin-left: 8px; font-size: 14px; }
-@keyframes slow-spin { to { transform: rotate(360deg); } }
-.processing-shape { animation: slow-spin 10s linear infinite; }
-.processing-shape .status-icon m3e-icon { transform: scaleX(-1); }
-m3e-shape[name="triangle"] .status-icon { font-size: 24px; }
 .wait-message { flex-direction: column; align-items: stretch; background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); }
 .wait-message m3e-linear-progress-indicator { width: 100%; }
-@media (prefers-reduced-motion: reduce) { .processing-shape { animation: none; } }
-
-.status-icon m3e-icon { display: block; line-height: 1; font-size: 20px; color: white; }
-m3e-shape[name="triangle"] .status-icon m3e-icon { font-size: 24px; }
-m3e-shape[name="circle"] .status-icon m3e-icon { font-size: 18px; }
 
 .file-name-content { display: flex; flex-direction: column; min-width: 0; flex: 1; overflow: hidden; }
 .file-name-content strong { overflow: hidden; text-overflow: ellipsis; }

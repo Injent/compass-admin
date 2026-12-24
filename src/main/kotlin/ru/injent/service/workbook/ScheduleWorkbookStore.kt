@@ -35,6 +35,7 @@ internal data class StoredSchedule(
     val fingerprint: String,
     val headers: List<GroupHeaderCell>,
     val errors: List<CellError>,
+    val undoRevisions: List<String> = emptyList(),
 )
 
 internal class ScheduleWorkbookStore(val root: Path) {
@@ -49,6 +50,9 @@ internal class ScheduleWorkbookStore(val root: Path) {
                 if (!manifest.isRegularFile()) return@mapNotNull null
                 Json.decodeFromString<StoredSchedule>(Files.readString(manifest)).also {
                     require(it.id == slot.name && it.extension in supportedExtensions && UUID.fromString(it.revision).toString() == it.revision)
+                    require(it.undoRevisions.size <= MAX_UNDO_ACTIONS && it.undoRevisions.all { revision ->
+                        UUID.fromString(revision).toString() == revision && revision != it.revision
+                    })
                     check(path(it).isRegularFile()) { "Файл расписания «${it.name}» отсутствует" }
                 }
             }
@@ -67,7 +71,8 @@ internal class ScheduleWorkbookStore(val root: Path) {
         }
     }
 
-    fun path(entry: StoredSchedule): Path = slotPath(entry.id).resolve("${entry.revision}.${entry.extension}")
+    fun path(entry: StoredSchedule, revision: String = entry.revision): Path =
+        slotPath(entry.id).resolve("$revision.${entry.extension}")
 
     private fun slotPath(id: String): Path {
         require(fileIdPattern.matches(id))
@@ -85,12 +90,12 @@ internal class ScheduleWorkbookStore(val root: Path) {
             if (writeContent != null) runCatching { Files.deleteIfExists(path(entry)) }
             throw error
         }
-        // The manifest is the commit point. Delete candidate files left by earlier interrupted writes.
+        // The manifest is the commit point. Keep the current workbook and its undo history.
         if (previous?.revision != entry.revision) {
             runCatching {
-                val current = path(entry)
+                val retained = entry.undoRevisions.mapTo(mutableSetOf(path(entry))) { path(entry, it) }
                 Files.list(slot).use { files ->
-                    files.filter { it != current && (it.extension in supportedExtensions || it.extension == "tmp") }
+                    files.filter { it !in retained && (it.extension in supportedExtensions || it.extension == "tmp") }
                         .forEach { Files.deleteIfExists(it) }
                 }
             }
@@ -113,6 +118,7 @@ internal class ScheduleWorkbookStore(val root: Path) {
 }
 
 internal const val MAX_INPUT_BYTES = 50L * 1024 * 1024
+internal const val MAX_UNDO_ACTIONS = 75
 private const val MAX_EXPANDED_BYTES = 64L * 1024 * 1024
 private val supportedExtensions = setOf("xls", "xlsx")
 private val fileIdPattern = Regex("[A-Za-z0-9_-]{1,128}")

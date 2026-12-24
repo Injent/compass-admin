@@ -30,7 +30,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import ru.injent.domain.FileStatus
-import ru.injent.domain.SheetsFile
+import ru.injent.domain.ScheduleFile
 import ru.injent.service.config.AppConfig
 import ru.injent.service.config.CompassApiConfig
 import ru.injent.service.workbook.LocalScheduleService
@@ -74,7 +74,7 @@ suspend fun sendApprovedScheduleFiles(
             .filter { file -> file.status != FileStatus.EMPTY }
 
         val conflictGroups = files
-            .flatMap(SheetsFile::conflictGroups)
+            .flatMap(ScheduleFile::conflictGroups)
             .distinct()
             .sorted()
         require(conflictGroups.isEmpty()) {
@@ -84,7 +84,7 @@ suspend fun sendApprovedScheduleFiles(
             "Все файлы должны быть проверены без ошибок"
         }
         val groupsToRemove = scheduleService.groupsToRemove()
-        val filesToSend = if (sendAllFiles) files else files.filter(SheetsFile::hasChanges)
+        val filesToSend = if (sendAllFiles) files else files.filter(ScheduleFile::hasChanges)
 
         approvalState.value = ScheduleApprovalState.running(10)
 
@@ -106,7 +106,7 @@ suspend fun sendApprovedScheduleFiles(
             scheduleService.deleteSyncedGroups(groupsToRemove)
         }
 
-        scheduleService.markScheduleApproved(filesToSend, files.mapTo(mutableSetOf(), SheetsFile::fileId))
+        scheduleService.markScheduleApproved(filesToSend, files.mapTo(mutableSetOf(), ScheduleFile::fileId))
 
         val removedGroupsText = groupsToRemove
             .takeIf(List<String>::isNotEmpty)
@@ -138,7 +138,7 @@ suspend fun sendApprovedScheduleFiles(
 private suspend fun sendScheduleWithRetry(
     appConfig: AppConfig,
     httpClient: HttpClient,
-    files: List<SheetsFile>,
+    files: List<ScheduleFile>,
     exports: Map<String, Path>,
     logger: Logger,
 ): CompassApiResponse {

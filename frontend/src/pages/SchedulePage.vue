@@ -22,8 +22,10 @@ const loading = ref(true)
 const busy = ref(false)
 const uploading = ref(false)
 const uploadRunning = computed(() => uploading.value || state.value.upload?.running)
+const draggingFiles = ref(false)
 const error = ref('')
 const deleteMode = ref(false)
+const canUpload = computed(() => !deleteMode.value && !busy.value && !uploadRunning.value)
 const selected = ref(new Set())
 const activeFileId = ref(null)
 const fileInput = ref()
@@ -37,6 +39,8 @@ const approvalPercent = computed(() => {
   return Number.isFinite(progress) ? Math.min(100, Math.max(0, progress)) : 0
 })
 const preview = ref({ groupsToRemove: [], duplicateGroups: [] })
+const previewLoading = ref(false)
+let previewRequest
 let events
 let approvalEvents
 const showProcessing = ref(false)
@@ -101,6 +105,7 @@ function connectScheduleEvents() {
     state.value = JSON.parse(event.data)
     if (state.value.upload?.error) error.value = state.value.upload.error
     selected.value = new Set([...selected.value].filter(id => state.value.files.some(file => file.fileId === id)))
+    if (approvalDialog.value?.open) refreshApprovalPreview()
   })
 }
 function chooseFilter(value) {
@@ -112,13 +117,32 @@ function setSelected(id, checked) {
   if (checked) selected.value.add(id)
   else selected.value.delete(id)
 }
-async function upload(event) {
-  if (!event.target.files.length) return
+function onFileDragOver(event) {
+  if (!event.dataTransfer?.types.includes('Files')) return
+  event.preventDefault()
+  event.dataTransfer.dropEffect = canUpload.value ? 'copy' : 'none'
+  draggingFiles.value = true
+}
+function onFileDragLeave(event) {
+  if (!event.currentTarget.contains(event.relatedTarget)) draggingFiles.value = false
+}
+function onFileDrop(event) {
+  draggingFiles.value = false
+  if (!event.dataTransfer?.types.includes('Files')) return
+  event.preventDefault()
+  uploadFiles(event.dataTransfer.files)
+}
+function onFileInput(event) {
+  uploadFiles(event.target.files)
+  event.target.value = ''
+}
+async function uploadFiles(files) {
+  if (!files.length || !canUpload.value) return
   busy.value = true
   uploading.value = true
   error.value = ''
   const body = new FormData()
-  for (const file of event.target.files) body.append('files', file)
+  for (const file of files) body.append('files', file)
   try {
     const previousState = state.value
     const result = await api(`/api/schedule/upload?f=${filter.value}`, { method: 'POST', body })
@@ -129,7 +153,6 @@ async function upload(event) {
   } catch (cause) {
     error.value = cause.message
   } finally {
-    event.target.value = ''
     busy.value = false
     uploading.value = false
   }
@@ -175,16 +198,26 @@ function downloadAll() {
   if (state.value.hasUnreadyFiles) downloadDialog.value.showModal()
   else downloadFile()
 }
-async function openApproval() {
+function openApproval() {
   error.value = ''
   showAdvancedApproval.value = false
   sendAllFiles.value = false
   preview.value = { groupsToRemove: [], duplicateGroups: [] }
   approvalDialog.value.showModal()
+  refreshApprovalPreview()
+}
+async function refreshApprovalPreview() {
+  previewRequest?.abort()
+  const request = new AbortController()
+  previewRequest = request
+  previewLoading.value = true
   try {
-    preview.value = await api('/api/schedule/approve/preview')
+    const result = await api('/api/schedule/approve/preview', { signal: request.signal })
+    if (previewRequest === request) preview.value = result
   } catch (cause) {
-    error.value = cause.message
+    if (!request.signal.aborted) error.value = cause.message
+  } finally {
+    if (previewRequest === request) previewLoading.value = false
   }
 }
 async function approveSchedule() {
@@ -195,16 +228,6 @@ async function approveSchedule() {
     error.value = cause.message
   }
 }
-function statusColor(status) {
-  return { VALID: '#2dc052', INVALID: '#ff3b30', PROCESSING: '#808b9f', EMPTY: '#b0a7a0' }[status]
-}
-function statusShape(status) {
-  return { VALID: 'sunny', INVALID: 'triangle', PROCESSING: '9-sided-cookie', EMPTY: 'circle' }[status]
-}
-function statusIcon(status) {
-  return { VALID: 'check', INVALID: 'exclamation', PROCESSING: 'sync', EMPTY: 'inventory_2' }[status]
-}
-
 watch(filter, async value => {
   const url = value === 'all' ? '/schedule' : `/schedule?f=${value}`
   history.replaceState({}, '', url)
@@ -220,11 +243,22 @@ onMounted(async () => {
     if (approval.value.status === 'SUCCESS') setTimeout(() => { approval.value = { status: 'IDLE', progress: 0 } }, 5000)
   })
 })
-onBeforeUnmount(() => { clearTimeout(hideProcessingTimer); events?.close(); approvalEvents?.close() })
+onBeforeUnmount(() => {
+  clearTimeout(hideProcessingTimer)
+  events?.close()
+  approvalEvents?.close()
+  previewRequest?.abort()
+})
 </script>
 
 <template>
-  <div class="page-shell">
+  <div
+    class="page-shell schedule-page"
+    @dragenter="onFileDragOver"
+    @dragover="onFileDragOver"
+    @dragleave="onFileDragLeave"
+    @drop="onFileDrop"
+  >
     <div class="schedule-header schedule-page-header">
       <m3e-search-bar id="file-search-bar" clearable @clear="search = ''">
         <m3e-icon name="search" slot="leading" />
@@ -237,7 +271,7 @@ onBeforeUnmount(() => { clearTimeout(hideProcessingTimer); events?.close(); appr
         <m3e-button v-if="deleteMode" @click="deleteMode = false; selected = new Set()">
           <m3e-icon slot="icon" name="close" variant="rounded" />Отмена
         </m3e-button>
-        <m3e-button v-else :disabled="busy || uploadRunning" @click="fileInput.click()">
+        <m3e-button v-else :disabled="!canUpload" @click="fileInput.click()">
           <m3e-circular-progress-indicator v-if="uploadRunning" class="upload-loader" slot="icon" indeterminate />
           <m3e-icon v-else slot="icon" name="upload" />Загрузить новый файл
         </m3e-button>
@@ -249,7 +283,7 @@ onBeforeUnmount(() => { clearTimeout(hideProcessingTimer); events?.close(); appr
           <m3e-icon slot="icon" name="delete" />
           {{ deleteMode ? `Удалить ${selected.size}/${selectableCount}` : 'Удалить файлы' }}
         </m3e-button>
-        <input ref="fileInput" hidden type="file" accept=".xlsx,.xls" multiple @change="upload" />
+        <input ref="fileInput" hidden type="file" accept=".xlsx,.xls" multiple @change="onFileInput" />
       </div>
     </div>
 
@@ -298,7 +332,13 @@ onBeforeUnmount(() => { clearTimeout(hideProcessingTimer); events?.close(); appr
         </div>
         <m3e-divider />
         <div v-if="loading" class="empty-state"><m3e-circular-progress-indicator indeterminate /></div>
-        <VirtualList v-else-if="files.length" :items="files" :item-height="48" class="page-virtual-list schedule-files">
+        <VirtualList
+          v-else-if="files.length"
+          aria-label="Файлы расписания"
+          :items="files"
+          :item-height="48"
+          class="page-virtual-list schedule-files"
+        >
           <template #default="{ item: file }">
             <m3e-list-action
               class="virtual-action schedule-file-action"
@@ -307,8 +347,8 @@ onBeforeUnmount(() => { clearTimeout(hideProcessingTimer); events?.close(); appr
               @click="openFile(file)"
             >
               <div class="schedule-grid">
-                <m3e-shape :name="statusShape(file.status)" :class="{ 'processing-shape': file.status === 'PROCESSING' }" :title="file.statusText" :style="{ '--m3e-shape-container-color': statusColor(file.status), '--m3e-shape-size': '30px' }">
-                  <div class="status-icon"><m3e-icon :name="statusIcon(file.status)" variant="rounded" /></div>
+                <m3e-shape class="file-status-badge" :name="file.statusShape" :title="file.statusText">
+                  <div class="status-icon"><m3e-icon :name="file.icon" variant="rounded" /></div>
                 </m3e-shape>
                 <span class="file-name">
                   <span class="file-name-content">{{ file.name }}<small v-if="file.supportingText">{{ file.supportingText }}</small></span>
@@ -332,6 +372,12 @@ onBeforeUnmount(() => { clearTimeout(hideProcessingTimer); events?.close(); appr
         <div v-else class="empty-state"><m3e-icon name="calendar_today" /><m3e-heading variant="headline" size="small">Файлы не найдены</m3e-heading></div>
       </div>
     </m3e-content-pane>
+
+    <div v-if="draggingFiles && canUpload" class="schedule-drop-overlay" role="status">
+      <m3e-icon name="upload" aria-hidden="true" />
+      <strong>Отпустите файлы, чтобы добавить их в расписание</strong>
+      <span>XLS и XLSX</span>
+    </div>
 
     <dialog ref="downloadDialog" class="app-dialog">
       <h2>Скачать все файлы?</h2>
@@ -357,7 +403,7 @@ onBeforeUnmount(() => { clearTimeout(hideProcessingTimer); events?.close(); appr
       </template>
       <div class="dialog-actions">
         <m3e-button @click="approvalDialog.close()">Закрыть</m3e-button>
-        <m3e-button v-if="approval.status !== 'RUNNING'" variant="filled" :disabled="preview.duplicateGroups.length > 0" @click="approveSchedule">Продолжить</m3e-button>
+        <m3e-button v-if="approval.status !== 'RUNNING'" variant="filled" :disabled="previewLoading || !state.canOpenScheduleApproval || preview.duplicateGroups.length > 0" @click="approveSchedule">Продолжить</m3e-button>
       </div>
     </dialog>
 
@@ -371,32 +417,26 @@ onBeforeUnmount(() => { clearTimeout(hideProcessingTimer); events?.close(); appr
 </template>
 
 <style scoped>
-.schedule-pane { --schedule-row-padding: 16px; }
-.schedule-heading {
-  overflow: hidden;
-  padding-inline: var(--schedule-row-padding);
-}
-.schedule-heading, .schedule-files { scrollbar-gutter: stable; }
-.schedule-file-action {
-  --m3e-list-item-leading-space: var(--schedule-row-padding);
-  --m3e-list-item-trailing-space: var(--schedule-row-padding);
-}
-.schedule-sort-button {
+.schedule-page { position: relative; }
+.schedule-drop-overlay {
+  position: absolute;
+  z-index: 10;
+  inset: 8px;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 4px;
-  align-self: stretch;
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font-weight: 700;
-  text-align: start;
-  cursor: pointer;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+  border: 2px dashed var(--md-sys-color-primary);
+  border-radius: 24px;
+  color: var(--md-sys-color-on-primary-container);
+  background: color-mix(in srgb, var(--md-sys-color-primary-container) 94%, transparent);
+  text-align: center;
+  pointer-events: none;
 }
-.schedule-sort-button m3e-icon { --m3e-icon-size: 1em; flex: none; }
-.schedule-sort-button:focus-visible { outline-offset: -2px; }
+.schedule-drop-overlay strong { font-size: 20px; }
+.schedule-drop-overlay m3e-icon { --m3e-icon-size: 40px; }
 .schedule-approval-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
 @media (max-width: 700px) { .schedule-filter-row { flex-wrap: wrap; } }
 .approval-advanced {

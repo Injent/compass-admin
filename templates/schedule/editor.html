@@ -5,36 +5,69 @@
   <title>${file.name} — Редактор расписания</title>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined&amp;icon_names=border_all,border_bottom,border_clear,border_left,border_outer,border_right,border_style,border_top,cell_merge,format_align_center,format_bold&amp;display=block">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:FILL@0..1&amp;icon_names=check,exclamation,inventory_2,sync&amp;display=block">
   <link rel="stylesheet" href="/static/vue/editor.css">
   <script type="module" src="/static/vue/editor.js"></script>
 </head>
 <body>
   <main id="editor" class="workbook-editor" data-file-id="${file.fileId}">
-    <header class="editor-header">
-      <div class="editor-title">
-        <a href="/schedule">Расписание</a>
-        <h1>${file.name}</h1>
-      </div>
-      <div class="editor-actions">
-        <button id="editor-edit" type="button" disabled>Изменить ячейку</button>
-        <button id="editor-save" type="button" disabled>Сохранить</button>
-      </div>
+    <m3e-theme strong-focus scheme="light">
+    <header class="editor-toolbar">
+      <m3e-button-group id="editor-format" multi aria-label="Форматирование ячеек">
+        <m3e-icon-button id="editor-bold" variant="tonal" toggle disabled
+                         style="--m3e-tonal-icon-button-unselected-container-color: transparent" aria-label="Жирный" title="Жирный">
+          <m3e-icon name="format_bold" aria-hidden="true"></m3e-icon>
+        </m3e-icon-button>
+        <m3e-icon-button id="editor-border" disabled aria-label="Границы" title="Границы">
+          <m3e-menu-trigger for="editor-border-menu"><m3e-icon name="border_style" aria-hidden="true"></m3e-icon></m3e-menu-trigger>
+        </m3e-icon-button>
+        <m3e-icon-button id="editor-font-color" disabled aria-label="Цвет текста" title="Цвет текста">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path class="editor-font-swatch" d="M3,24q-0.42,0-0.71-0.29Q2,23.43 2,23V21q0-0.43 0.29-0.71T3,20H21q0.43,0 0.71,0.29T22,21v2q0,0.43-0.29,0.71T21,24H3Z"/>
+            <path d="M7.13,17q-0.57,0-0.91-0.49T6.08,15.48l4.4-11.73Q10.6,3.4 10.9,3.2T11.55,3h0.9q0.38,0 0.66,0.2t0.41,0.55L17.95,15.5q0.2,0.55-0.14,1.02Q17.48,17 16.9,17q-0.35,0-0.65-0.2t-0.42-0.55L14.85,13.4H9.2L8.18,16.27q-0.13,0.35-0.41,0.54T7.13,17ZM9.9,11.4h4.2L12.05,5.6h-0.1L9.9,11.4Z"/>
+          </svg>
+        </m3e-icon-button>
+        <m3e-icon-button id="editor-center" disabled aria-label="По центру по обеим осям" title="По центру по обеим осям">
+          <m3e-icon name="format_align_center" aria-hidden="true"></m3e-icon>
+        </m3e-icon-button>
+        <m3e-icon-button id="editor-toggle-merge" variant="tonal" toggle disabled
+                         style="--m3e-tonal-icon-button-unselected-container-color: transparent" aria-label="Объединить ячейки" title="Объединить ячейки">
+          <m3e-icon name="cell_merge" aria-hidden="true"></m3e-icon>
+        </m3e-icon-button>
+      </m3e-button-group>
+      <m3e-menu id="editor-border-menu" aria-label="Границы">
+        <m3e-menu-item data-border="BOTTOM"><m3e-icon slot="icon" name="border_bottom"></m3e-icon>Нижняя граница</m3e-menu-item>
+        <m3e-menu-item data-border="TOP"><m3e-icon slot="icon" name="border_top"></m3e-icon>Верхняя граница</m3e-menu-item>
+        <m3e-menu-item data-border="LEFT"><m3e-icon slot="icon" name="border_left"></m3e-icon>Левая граница</m3e-menu-item>
+        <m3e-menu-item data-border="RIGHT"><m3e-icon slot="icon" name="border_right"></m3e-icon>Правая граница</m3e-menu-item>
+        <m3e-menu-gap></m3e-menu-gap>
+        <m3e-menu-item data-border="NONE"><m3e-icon slot="icon" name="border_clear"></m3e-icon>Нет границы</m3e-menu-item>
+        <m3e-menu-item data-border="ALL"><m3e-icon slot="icon" name="border_all"></m3e-icon>Все границы</m3e-menu-item>
+        <m3e-menu-item data-border="OUTER"><m3e-icon slot="icon" name="border_outer"></m3e-icon>Внешние границы</m3e-menu-item>
+        <m3e-menu-item data-border="THICK_OUTER"><m3e-icon slot="icon" name="border_outer" class="editor-thick-border-icon"></m3e-icon>Толстая внешняя граница</m3e-menu-item>
+      </m3e-menu>
+      <div id="editor-status" role="status"><#include "/schedule/editor_status.html"></div>
     </header>
-    <div class="editor-info">
-      <div id="editor-snackbar" role="status">
-        <#include "/schedule/status_snackbar.html">
-      </div>
+    <span id="editor-context-anchor" tabindex="-1" aria-hidden="true"></span>
+    <m3e-menu id="editor-context-menu" aria-label="Действия с ячейками">
+      <m3e-menu-item id="editor-merge" hidden>Объединить</m3e-menu-item>
+      <m3e-menu-item id="editor-unmerge">Разъединить</m3e-menu-item>
+      <m3e-menu-gap></m3e-menu-gap>
+      <m3e-menu-item id="editor-delete-row">Удалить строку</m3e-menu-item>
+      <m3e-menu-item id="editor-delete-cell">Удалить ячейку</m3e-menu-item>
+      <m3e-menu-item id="editor-clear-cells">Очистить</m3e-menu-item>
+      <m3e-menu-item id="editor-delete-column" hidden>Удалить столбец</m3e-menu-item>
+    </m3e-menu>
+    </m3e-theme>
+    <div id="editor-grid" class="editor-grid" tabindex="0" aria-label="Ячейки расписания"></div>
+    <div id="editor-tooltip" class="editor-tooltip" role="tooltip" hidden><div class="editor-tooltip-content"></div></div>
+    <div id="editor-feedback" class="editor-feedback">
       <span id="editor-progress" role="status">Загрузка файла…</span>
       <span id="editor-error" role="alert" hidden></span>
+      <button id="editor-retry" type="button" hidden>Повторить сохранение</button>
       <button id="editor-reload" type="button" hidden>Загрузить заново</button>
     </div>
-    <section id="editor-annotation" class="editor-annotation" aria-live="polite" hidden>
-      <strong id="editor-annotation-cell"></strong>
-      <div id="editor-note" class="editor-note" hidden></div>
-      <div id="editor-validation-error" class="editor-validation-error" hidden></div>
-    </section>
-    <div id="editor-grid" class="editor-grid" tabindex="0" aria-label="Ячейки расписания"></div>
-    <nav id="editor-sheets" class="editor-sheets" aria-label="Листы файла" hidden></nav>
     <noscript>Для редактирования расписания включите JavaScript.</noscript>
   </main>
 </body>

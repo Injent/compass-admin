@@ -36,7 +36,7 @@ data class Cell(
 }
 
 @Serializable
-internal data class GroupHeaderCell(val name: String, val row: Int, val column: Int)
+internal data class GroupHeaderCell(val name: String, val row: Int, val column: Int, val lastColumn: Int = column)
 
 private fun String.normalizeCellValue(): String =
     replace(LINE_BREAKS_REGEX, " ")

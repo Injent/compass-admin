@@ -1,0 +1,28 @@
+.file-status-badge {
+  --m3e-shape-size: 24px;
+  flex: none;
+}
+
+.file-status-badge[name="sunny"] { --m3e-shape-container-color: #2dc052; }
+.file-status-badge[name="triangle"] { --m3e-shape-container-color: #ff3b30; }
+.file-status-badge[name="circle"] { --m3e-shape-container-color: #b0a7a0; }
+.file-status-badge[name="9-sided-cookie"] { --m3e-shape-container-color: #808b9f; }
+
+.file-status-badge .status-icon {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  place-items: center;
+  color: white;
+}
+
+.file-status-badge m3e-icon { display: block; line-height: 1; font-size: 20px; }
+.file-status-badge[name="triangle"] m3e-icon { font-size: 24px; }
+.file-status-badge[name="circle"] m3e-icon { font-size: 18px; }
+.file-status-badge[name="9-sided-cookie"] m3e-icon { transform: scaleX(-1); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .file-status-badge[name="9-sided-cookie"] { animation: file-status-spin 10s linear infinite; }
+}
+
+@keyframes file-status-spin { to { transform: rotate(360deg); } }

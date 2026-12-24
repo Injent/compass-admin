@@ -25,10 +25,14 @@ class TeacherValidator(
                     .filter(String::isLessonTeacherNameFormatValid)
                     .forEach { teacherName ->
                         if (teacherName !in shortTeacherNames) {
-                            error("Этого преподавателя нет в базе данных. Если вы уверены что он есть, то добавьте информацию о нем во вкладке Преподаватели")
+                            error(UNKNOWN_TEACHER_MESSAGE)
                         }
                     }
             }
         }
     }
 }
+
+// This exact message also identifies teacher errors in existing workbook manifests.
+internal const val UNKNOWN_TEACHER_MESSAGE =
+    "Этого преподавателя нет в базе данных. Если вы уверены что он есть, то добавьте информацию о нем во вкладке Преподаватели"

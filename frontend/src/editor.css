@@ -1,104 +1,90 @@
+@import './fileStatus.css';
+
 :root {
   font: 14px/1.45 system-ui, sans-serif;
   color: #24292c;
-  background: #f7f8f6;
+  background: #fff;
   color-scheme: light;
 }
 
 body { margin: 0; }
-
 [hidden] { display: none !important; }
 
 .workbook-editor {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
   height: 100dvh;
   overflow: hidden;
 }
 
-.editor-header,
-.editor-info,
-.editor-sheets {
+.editor-toolbar {
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 8px;
+  padding-inline: 12px;
+  border-bottom: 1px solid #e1e4e6;
+  background-color: #f7f8f9;
+}
+
+#editor-format {
+  --md-sys-density-scale: -2;
+  justify-self: start;
+  margin-block: 4px;
+}
+
+#editor-border-menu { --m3e-menu-container-max-height: min(420px, 85dvh); }
+#editor-context-anchor { position: fixed; width: 1px; height: 1px; pointer-events: none; }
+#editor-context-menu { --m3e-menu-container-max-height: 85dvh; }
+.editor-font-swatch { fill: var(--editor-font-color, currentColor); }
+.editor-thick-border-icon { -webkit-text-stroke: 1px; }
+
+#editor-status {
+  display: flex;
+  align-self: stretch;
+}
+
+.editor-document-status {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 8px 16px;
-}
-
-.editor-header { justify-content: space-between; }
-.editor-title { min-width: 0; }
-.editor-title a { color: #295e4d; font-size: 13px; }
-.editor-title h1 {
-  margin: 2px 0 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  justify-content: center;
+  gap: 8px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background-color: #edeae7;
   font-size: 18px;
-  font-weight: 650;
-}
-.editor-actions { display: flex; gap: 8px; align-items: center; }
-
-.workbook-editor button {
-  border: 1px solid #838984;
-  border-radius: 6px;
-  background: #fff;
-  color: inherit;
-  padding: 6px 12px;
-  font: inherit;
-  cursor: pointer;
+  font-weight: 600;
+  text-align: center;
 }
 
-.workbook-editor button:disabled { opacity: 0.55; cursor: default; }
-.workbook-editor :focus-visible { outline: 2px solid #16664c; outline-offset: -2px; }
-#editor-save { border-color: #235d4a; background: #235d4a; color: #fff; }
+.editor-document-status[data-state="PROCESSING"] { background-color: #e8ebf1; }
+.editor-document-status[data-state="VALID"] { background-color: #e9f7d8; }
+.editor-document-status[data-state="INVALID"] { background-color: #ffe4e8; }
 
-.editor-info {
-  gap: 8px 12px;
-  padding-top: 0;
-  flex-wrap: wrap;
-  color: #4a544f;
-  font-size: 13px;
-}
-
-#editor-snackbar .m3-snackbar {
-  border-radius: 4px;
-  padding: 2px 8px;
-  background: #e7ece9;
-}
-
-#editor-snackbar .success { background: #dcece0; color: #1c5034; }
-#editor-snackbar .error { background: #f7e3e1; color: #831e21; }
-#editor-error, .editor-validation-error { color: #9c252a; }
-
-.editor-annotation {
-  max-block-size: 20vh;
-  overflow: auto;
-  padding: 6px 16px;
-  border-top: 1px solid #dfe4e0;
-  line-height: 1.4;
-  background: #fffdf5;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
+.editor-document-status .file-status-badge { --m3e-shape-size: 24px; }
+.editor-document-status .file-status-badge m3e-icon { font-size: 16px; }
+.editor-document-status .file-status-badge[name="triangle"] m3e-icon { font-size: 19.2px; }
+.editor-document-status .file-status-badge[name="circle"] m3e-icon { font-size: 14.4px; }
 
 .editor-grid {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
+  width: 100%;
+  height: 100%;
   overflow: hidden;
-  border-block: 1px solid #dfe4e0;
-  background: #fff;
 }
 
 .editor-grid .jtabs,
 .editor-grid .jtabs-content,
 .editor-grid .jss_container { height: 100%; }
 .editor-grid .jss_content { display: block; }
-.editor-grid .jss_worksheet { font-family: inherit; }
+.editor-grid .jss_worksheet {
+  font-family: Calibri, Carlito, Arial, sans-serif;
+  font-size: 11pt;
+  letter-spacing: normal;
+}
 
 .editor-grid .jss_worksheet > tbody > tr > .workbook-cell {
   position: relative;
-  padding: 0 4px;
+  padding: 0 1px;
   color: #24292c;
   line-height: 1.15;
   white-space: pre;
@@ -107,6 +93,7 @@ body { margin: 0; }
 .workbook-cell-text {
   max-height: max(0px, calc(var(--cell-height) - 2px));
   overflow: hidden;
+  pointer-events: none;
 }
 
 .wrap-text .workbook-cell-text {
@@ -114,27 +101,19 @@ body { margin: 0; }
   overflow-wrap: anywhere;
 }
 
-.workbook-cell.has-note::after,
-.workbook-cell.has-error::before {
-  content: '';
-  position: absolute;
-  z-index: 1;
-  width: 0;
-  height: 0;
-  top: 0;
-  pointer-events: none;
+.editor-grid .jss_worksheet > tbody > tr > .workbook-cell.has-error {
+  background-color: #F4C6C3 !important;
 }
 
 .workbook-cell.has-note::after {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  top: 0;
   right: 0;
-  border-top: 8px solid #94640a;
-  border-left: 8px solid transparent;
-}
-
-.workbook-cell.has-error::before {
-  left: 0;
-  border-top: 8px solid #c62930;
-  border-right: 8px solid transparent;
+  border-top: 7px solid #94640a;
+  border-left: 7px solid transparent;
+  pointer-events: none;
 }
 
 .workbook-cell-editing .workbook-cell-text { visibility: hidden; }
@@ -144,10 +123,11 @@ body { margin: 0; }
   inset: 0;
   width: 100%;
   height: 100%;
-  padding: var(--input-padding-top, 0px) 4px 0 !important;
+  padding: var(--input-padding-top, 0px) 1px 0 !important;
   background: transparent;
   color: inherit;
   font: inherit;
+  letter-spacing: inherit;
   text-align: inherit;
   outline: 2px solid #16664c;
   outline-offset: -2px;
@@ -158,17 +138,110 @@ body { margin: 0; }
   overflow-wrap: anywhere;
 }
 
-.editor-sheets {
-  flex: none;
-  overflow-x: auto;
-  padding-block: 5px;
+.editor-grid .jss_worksheet > tbody > tr > .rotated-text {
+  overflow: hidden;
 }
 
-.editor-sheets button { flex: 0 0 auto; }
-.editor-sheets [aria-pressed="true"] { background: #dbece3; border-color: #235d4a; }
+.rotated-text .workbook-cell-text,
+.editor-grid .jss_worksheet > tbody > tr > .rotated-text > .workbook-cell-input {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  width: max(0px, calc(var(--rotated-width) - 4px));
+  max-height: max(0px, calc(var(--rotated-height) - 2px));
+  transform: translate(-50%, -50%) rotate(var(--cell-rotation));
+}
 
-@media (max-width: 620px) {
-  .editor-header, .editor-info, .editor-sheets { padding-inline: 8px; }
-  .editor-header { flex-direction: column; align-items: stretch; gap: 8px; }
-  .editor-actions { justify-content: flex-end; }
+.editor-grid .jss_worksheet > tbody > tr > .rotated-text > .workbook-cell-input {
+  height: max(0px, calc(var(--rotated-height) - 2px));
+}
+
+.editor-tooltip {
+  --tooltip-background: #292b2a;
+  position: fixed;
+  z-index: 1100;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(320px, calc(100vw - 8px), var(--tooltip-width, 320px));
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--tooltip-background);
+  color: white;
+  font-size: 13px;
+  pointer-events: none;
+}
+
+.editor-tooltip-content {
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.editor-tooltip::after {
+  position: absolute;
+  content: '';
+  border: 6px solid transparent;
+}
+
+.editor-tooltip:is([data-side="top"], [data-side="bottom"])::after {
+  left: var(--tooltip-arrow);
+  transform: translateX(-50%);
+}
+
+.editor-tooltip[data-side="top"]::after {
+  top: 100%;
+  border-top-color: var(--tooltip-background);
+  border-bottom: 0;
+}
+
+.editor-tooltip[data-side="bottom"]::after {
+  bottom: 100%;
+  border-bottom-color: var(--tooltip-background);
+  border-top: 0;
+}
+
+.editor-tooltip:is([data-side="left"], [data-side="right"])::after {
+  top: var(--tooltip-arrow);
+  transform: translateY(-50%);
+}
+
+.editor-tooltip[data-side="left"]::after {
+  left: 100%;
+  border-left-color: var(--tooltip-background);
+  border-right: 0;
+}
+
+.editor-tooltip[data-side="right"]::after {
+  right: 100%;
+  border-right-color: var(--tooltip-background);
+  border-left: 0;
+}
+
+.editor-feedback {
+  position: fixed;
+  z-index: 100;
+  bottom: 18px;
+}
+
+.editor-feedback {
+  left: 18px;
+  max-width: min(460px, calc(100vw - 36px));
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: #292b2a;
+  color: white;
+  font-size: 13px;
+}
+
+.editor-feedback button {
+  margin-inline-start: 6px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 4px;
+  font: inherit;
+  cursor: pointer;
+}
+
+@media (max-width: 420px) {
+  .editor-toolbar { padding-inline: 4px; }
+  .editor-document-status { gap: 4px; line-height: 1.15; }
 }

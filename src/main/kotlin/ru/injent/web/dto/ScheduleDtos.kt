@@ -2,7 +2,7 @@ package ru.injent.web.dto
 
 import kotlinx.serialization.Serializable
 import ru.injent.domain.FileStatus
-import ru.injent.domain.SheetsFile
+import ru.injent.domain.ScheduleFile
 import ru.injent.service.workbook.FileValidationProgress
 import ru.injent.util.formatScheduleDate
 import ru.injent.util.withoutSpreadsheetExtension
@@ -23,6 +23,7 @@ data class FileView(
     val modifiedTimeMillis: Long,
     val createdTimeMillis: Long,
     val icon: String,
+    val statusShape: String,
     val canFixWithAi: Boolean,
     val supportingText: String?,
     val hasChanges: Boolean = false,
@@ -41,7 +42,7 @@ data class ScheduleView(
 )
 
 fun scheduleView(
-    files: List<SheetsFile>,
+    files: List<ScheduleFile>,
     upload: ScheduleUploadState = ScheduleUploadState(),
     error: String? = null,
     filter: String = FILTER_ALL,
@@ -56,7 +57,7 @@ fun scheduleView(
 
     return ScheduleView(
         upload = upload,
-        files = files.filterByScheduleFilter(filter).map(SheetsFile::toView),
+        files = files.filterByScheduleFilter(filter).map(ScheduleFile::toView),
         hasUnreadyFiles = hasActiveFileErrors || hasDuplicateGroups,
         canOpenScheduleApproval = filesLoaded && !upload.running && !hasActiveFileErrors,
         error = error,
@@ -66,10 +67,10 @@ fun scheduleView(
     )
 }
 
-fun fileModel(file: SheetsFile): Map<String, Any> =
+fun fileModel(file: ScheduleFile): Map<String, Any> =
     mapOf("file" to file.toView())
 
-private fun SheetsFile.toView(): FileView =
+private fun ScheduleFile.toView(): FileView =
     FileView(
         fileId = fileId,
         name = name.withoutSpreadsheetExtension(),
@@ -80,6 +81,7 @@ private fun SheetsFile.toView(): FileView =
         modifiedTimeMillis = modifiedTime.toEpochMilliseconds(),
         createdTimeMillis = uploadTime.toEpochMilliseconds(),
         icon = displayStatus().toIcon(),
+        statusShape = displayStatus().toShape(),
         canFixWithAi = canFixWithAi,
         hasChanges = status != FileStatus.EMPTY && hasChanges,
         supportingText = conflictGroups
@@ -87,7 +89,7 @@ private fun SheetsFile.toView(): FileView =
             ?.let { groups -> "расписание с группами: ${groups.joinToString(", ")} уже существует" },
     )
 
-private fun List<SheetsFile>.filterByScheduleFilter(filter: String): List<SheetsFile> =
+private fun List<ScheduleFile>.filterByScheduleFilter(filter: String): List<ScheduleFile> =
     when (filter.normalizeScheduleFilter()) {
         FILTER_VALID -> filter { file -> file.displayStatus() == FileStatus.VALID }
         FILTER_INVALID -> filter { file -> file.displayStatus() == FileStatus.INVALID }
@@ -95,7 +97,7 @@ private fun List<SheetsFile>.filterByScheduleFilter(filter: String): List<Sheets
         else -> filter { file -> file.status != FileStatus.EMPTY }
     }
 
-private fun SheetsFile.displayStatus(): FileStatus =
+private fun ScheduleFile.displayStatus(): FileStatus =
     if (status != FileStatus.EMPTY && conflictGroups.isNotEmpty()) FileStatus.INVALID else status
 
 fun String.normalizeScheduleFilter(): String =
@@ -119,7 +121,15 @@ private fun FileStatus.toIcon(): String =
         FileStatus.EMPTY -> "inventory_2"
         FileStatus.PROCESSING -> "sync"
         FileStatus.VALID -> "check"
-        FileStatus.INVALID -> "priority_high"
+        FileStatus.INVALID -> "exclamation"
+    }
+
+private fun FileStatus.toShape(): String =
+    when (this) {
+        FileStatus.EMPTY -> "circle"
+        FileStatus.PROCESSING -> "9-sided-cookie"
+        FileStatus.VALID -> "sunny"
+        FileStatus.INVALID -> "triangle"
     }
 
 @Serializable

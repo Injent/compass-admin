@@ -107,7 +107,7 @@ onBeforeUnmount(() => events?.close())
               <h2>Старое</h2>
               <div v-if="loading" class="empty-state"><m3e-circular-progress-indicator indeterminate aria-label="Загрузка файлов" /></div>
               <div v-else-if="!files.length" class="empty-state">Нет активных файлов расписания</div>
-              <VirtualList v-else :items="files" :item-height="56" class="page-virtual-list" role="list" aria-label="Активные файлы">
+              <VirtualList v-else :items="files" :item-height="56" class="page-virtual-list" aria-label="Активные файлы">
                 <template #default="{ item }">
                   <m3e-list-action class="virtual-action" :selected.attr="selectedId === item.fileId ? '' : null" :aria-current="selectedId === item.fileId ? 'true' : null" :disabled="busy" @click="selectedId = item.fileId">
                     <m3e-icon slot="leading" :name="selectedId === item.fileId ? 'radio_button_checked' : 'radio_button_unchecked'" variant="rounded" />

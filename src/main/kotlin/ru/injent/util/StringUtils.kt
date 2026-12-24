@@ -58,6 +58,10 @@ fun String.normalizedGroupName(): String =
         .replace(WHITESPACE_REGEX, " ")
         .replace(PARENTHESES_SPACES_REGEX, "\$1")
 
+// Keep the published name intact when comparing aliases across workbooks.
+internal fun String.scheduleGroupIdentity(): String =
+    normalizedGroupName().filterNot { it.isWhitespace() || it == '(' || it == ')' }
+
 /**
  * Объединяет название заголовка и подзаголовка группы в одно имя.
  */

@@ -18,8 +18,6 @@ import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
-import org.koin.dsl.module
-import org.koin.ktor.plugin.Koin
 import ru.injent.domain.PushNotification
 import ru.injent.domain.PushRecipient
 import ru.injent.service.auth.AuthService
@@ -102,7 +100,6 @@ class NotificationRoutesTest {
             ),
         )
         application {
-            install(Koin) { modules(module { single { auth } }) }
             install(FreeMarker) { templateLoader = FileTemplateLoader(File("templates")) }
             install(ContentNegotiation) { json() }
             installAuthGuard(auth)

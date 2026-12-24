@@ -34,7 +34,11 @@ import ru.injent.service.auth.AuthService
 import ru.injent.service.config.AppConfig
 import ru.injent.service.config.RemoteConfigService
 import ru.injent.service.config.FinSupportSettingsService
+import ru.injent.service.mcp.McpAccessStore
+import ru.injent.service.mcp.McpTeacherTools
+import ru.injent.service.mcp.McpTools
 import ru.injent.service.workbook.LocalScheduleService
+import ru.injent.service.workbook.ScheduleReviewService
 import ru.injent.service.teacher.TeacherService
 import ru.injent.service.validator.validatorModule
 import ru.injent.service.wordcorrection.wordCorrectionModule
@@ -77,6 +81,9 @@ fun Application.configureApp() {
         allowHeader(HttpHeaders.Origin)
         allowHeader(HttpHeaders.Authorization)
         allowHeader("X-API-Key")
+        allowHeader("MCP-Protocol-Version")
+        allowHeader("Mcp-Method")
+        allowHeader("Mcp-Name")
         allowHeader(HttpHeaders.AccessControlAllowOrigin)
 
         anyHost()
@@ -134,8 +141,9 @@ fun Application.configureApp() {
             wordCorrectionModule
         )
     }
+    val templateConfiguration = get<Configuration>()
     install(FreeMarker) {
-        templateLoader = get<Configuration>().templateLoader
+        templateLoader = templateConfiguration.templateLoader
     }
 
     val authService = get<AuthService>()
@@ -144,6 +152,8 @@ fun Application.configureApp() {
     val scheduleService = get<LocalScheduleService>()
     val httpClient = get<HttpClient>()
     val teacherService = get<TeacherService>()
+    val mcpAccess = get<McpAccessStore>()
+    val mcpTools = McpTools(scheduleService, McpTeacherTools(teacherService), mcpAccess, log)
     val remoteConfigService = get<RemoteConfigService>()
     val notificationSender = FirebasePushNotificationSender(File("google/firebase-secret.json"), log)
     monitor.subscribe(ApplicationStopped) { notificationSender.close() }
@@ -162,10 +172,12 @@ fun Application.configureApp() {
         indexPage()
         guidePage()
         schedulePage(scheduleService, appConfig, httpClient, this@configureApp, log)
-        teachersPage(teacherService)
+        scheduleReviewPage(ScheduleReviewService(get(), scheduleService, log), scheduleService)
+        teachersPage(teacherService, scheduleService, this@configureApp)
         configPage(remoteConfigService)
         finSupportPage(get<FinSupportSettingsService>())
         notificationRoutes(authService, notificationSender)
-        editorPage(scheduleService)
+        mcpRoutes(authService, mcpAccess, mcpTools, log)
+        editorPage(scheduleService, templateConfiguration)
     }
 }

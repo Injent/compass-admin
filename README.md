@@ -33,6 +33,12 @@ pnpm install
 pnpm build
 ```
 
+## Schedule review
+
+`POST /api/siteUpdates` accepts a JSON array of `{ "name": "...", "url": "https://bgitu.ru/files/schedule.xls" }` objects and requires the `X-Api-Key` header with the `compassapi.apikey` value from `application.yaml`. The app downloads XLS and XLSX files and saves them in the review queue. HTTPS links are accepted from `bgitu.ru` and `www.bgitu.ru` by default. Set `COMPASS_SCHEDULE_SOURCE_HOSTS` to a comma-separated list to use other trusted hosts.
+
+The response contains the number of files added and any download errors in `{ "added": 0, "errors": [] }`. A response with download errors uses status 502 and includes the count of files that were saved successfully.
+
 ## Firebase Cloud Messaging
 
 The Notifications tab requires the `SUPERUSER` role. The server initializes Firebase Admin SDK on the first send using the service account key at `google/firebase-secret.json`. The SDK takes the project ID from the key. Enable the Firebase Cloud Messaging API for that project and give the service account the `cloudmessaging.messages.create` permission, for example via the `roles/firebasecloudmessaging.admin` role.
@@ -51,27 +57,26 @@ Successful confirmation saves the comparison fingerprints in SQLite (`schedule_f
 
 The editor and validator work with Excel files stored on disk. Set `COMPASS_SCHEDULE_DIR` to choose the storage directory. The default is `schedules` next to the file configured by `COMPASS_DB_PATH`, or `data/schedules` when neither variable is set. Back up the schedule directory together with the SQLite database.
 
-When migrating an existing installation, export the active files from Google Sheets before switching to the local editor. Place one Excel file per document in `data/schedules/import/<Google file ID>/<original schedule name>.xlsx` before starting the new version. Keeping the original file ID associates imported files with the existing group records. The same layout accepts `.xls` files. An import for an ID already stored locally is skipped on subsequent starts.
+To import existing Excel files and keep their current IDs, place one workbook per folder in `data/schedules/import/<file ID>/<schedule name>.xlsx` before starting the server. Keeping the file ID associates the imported workbook with its existing group records. The same layout accepts `.xls` files. The server skips IDs already stored locally.
 
-The authenticated `GET /api/schedule/editor/{fileId}` returns the workbook revision, sheet layout, cell formatting, and validation messages. Send changes to `PUT /api/schedule/editor/{fileId}` as `{revision, changes}`. Each change identifies the sheet, row, and column by zero-based index and supplies the new text. A stale revision yields HTTP 409 so the client can preserve unsaved edits.
+The authenticated `GET /api/schedule/editor/{fileId}` returns the workbook revision, first sheet layout, cell formatting, and validation messages. Send changes to `PUT /api/schedule/editor/{fileId}` as `{revision, changes, layoutChanges}`. The editor sends text changes when a cell loses focus or the user presses Enter, and sends layout changes after a resize or deletion. A stale revision yields HTTP 409 so the client can preserve unsaved edits.
 
 ## Docker
 
 The Gradle Ktor plugin builds the image through Jib. Secret and mutable runtime files are not copied into the image:
 
 - `application.yaml` is mounted as `/app/config/application.yaml`
-- `google/firebase-secret.json` is mounted as `/app/google/firebase-secret.json` for push notifications
+- For push notifications, mount `google/firebase-secret.json` read-only as `/app/google/firebase-secret.json`
 - SQLite and schedule files are mounted as `/app/data`
 
 ```shell
 cp application.example.yaml application.yaml
-mkdir -p google data
-# Replace placeholders in application.yaml. Add google/firebase-secret.json to enable push notifications.
+mkdir -p data
+# Replace placeholders in application.yaml.
 
 ./gradlew publishImageToLocalRegistry
 docker run --rm -p 9001:9001 \
   -v "$PWD/application.yaml:/app/config/application.yaml:ro" \
-  -v "$PWD/google:/app/google" \
   -v "$PWD/data:/app/data" \
   compassadmin:1
 ```
@@ -80,13 +85,12 @@ On Windows PowerShell:
 
 ```powershell
 Copy-Item application.example.yaml application.yaml
-New-Item -ItemType Directory -Force google, data
-# Replace placeholders in application.yaml. Add google\firebase-secret.json to enable push notifications.
+New-Item -ItemType Directory -Force data
+# Replace placeholders in application.yaml.
 
 .\gradlew.bat publishImageToLocalRegistry
 docker run --rm -p 9001:9001 `
   -v "${PWD}\application.yaml:/app/config/application.yaml:ro" `
-  -v "${PWD}\google:/app/google" `
   -v "${PWD}\data:/app/data" `
   compassadmin:1
 ```
