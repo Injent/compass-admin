@@ -61,7 +61,8 @@ internal class McpTools(
         tool("delete_schedule_columns", """
             Delete the specified columns from the file identified by fileId and revision on the first schedule sheet.
             Use zero-based column indices from the current revision. All indices refer to the sheet before deletion.
-            For duplicate groups, prefer resolve_duplicate_groups because it checks the newest upload and preserves shared headers.
+            When all groups in an older file have newer replacements, use delete_schedule_file to keep the workbook in the trash.
+            For partial duplicates, prefer resolve_duplicate_groups because it checks the newest uploads and preserves shared headers.
             If deleting columns manually, delete only columns belonging to the duplicate in the older file. Keep the newest file
             and all unrelated groups. Read the updated file and check its groups after deletion.
         """.trimIndent(),
@@ -70,8 +71,9 @@ internal class McpTools(
             Find groups present in multiple active schedule files, including aliases such as ТСП(спо)-101 and ТСПспо-101.
             Without groupName, search all groups. Each result includes copies with fileId, revision, uploadedAt, group name
             and column positions. preferredFileId identifies the newest upload when its timestamp is unique.
-            When the user requests duplicate cleanup, call resolve_duplicate_groups for each older file in scope using
-            its fileId and revision. Then call find_duplicate_groups again to verify the result.
+            When the user requests duplicate cleanup, use delete_schedule_file for an older file whose groups all have newer
+            replacements. Use resolve_duplicate_groups when the file contains groups to retain. Pass each older file's
+            fileId and revision, then call find_duplicate_groups again to verify the result.
             If preferredFileId is null, leave the columns for that group in place and report the tied upload times.
         """.trimIndent(),
             "Searched for duplicate schedule groups", optional = listOf("groupName" to text("Filter by group name or alias."))),
@@ -84,14 +86,17 @@ internal class McpTools(
             This call changes one file only. If duplicates occur in several older files, call it once per older file,
             using its current revision. Check deletedColumns, removedGroups and replacements in each result.
             Refresh find_duplicate_groups after all calls. If a revision conflict occurs, list the files again and retry
-            with the current revision. If every group in an older file has a newer replacement, delete_schedule_file
-            can move the entire older file to the trash.
+            with the current revision. If every group in an older file has a newer replacement, use delete_schedule_file
+            before editing columns to preserve the entire workbook in the trash.
         """.trimIndent(),
             "Resolved duplicate schedule groups", listOf(
                 "fileId" to text("ID of the older file to modify. Never use preferredFileId."),
                 "revision" to text("Current revision of that older file from the duplicate result or list_schedule_files."),
             ), destructive = true),
-        tool("delete_schedule_file", "Move an entire file to the schedule trash if it has no groups or every group is covered by a newer file.",
+        tool("delete_schedule_file", """
+            Move the entire workbook to the «Удалённые» section if it has no groups or every group has a newer replacement.
+            The workbook stays available through «Восстановить» in Compass Admin. Report the move to the user.
+        """.trimIndent(),
             "Moved schedule file to trash", fileArgs, destructive = true),
         tool("search_teachers", "Find teachers in the database even if the surname or initials contain typos. Lower distance indicates a closer match.",
             "Searched the teacher database", listOf("query" to text("Surname, short name, or full name.")),
@@ -206,7 +211,7 @@ internal class McpTools(
         }
         "resolve_duplicate_groups" -> encode(schedules.mcpResolveDuplicates(input.string("fileId"), input.string("revision"))
             .also(actionLog::deletedColumns))
-        "delete_schedule_file" -> encode(schedules.mcpDeleteFile(input.string("fileId"), input.string("revision"))
+        "delete_schedule_file" -> encode(schedules.mcpTrashFile(input.string("fileId"), input.string("revision"))
             .also(actionLog::deletedFile))
         "search_teachers" -> {
             val query = input.string("query", 320)

@@ -39,8 +39,10 @@ import ru.injent.service.validator.LegendValidator
 import ru.injent.service.validator.LessonValidator
 import ru.injent.service.validator.TeacherValidator
 import ru.injent.service.workbook.LocalScheduleService
+import ru.injent.web.dto.FILTER_DELETED
 import ru.injent.web.dto.ScheduleApprovalState
 import ru.injent.web.dto.ScheduleApprovalStatus
+import ru.injent.web.dto.scheduleView
 import ru.injent.web.middleware.installAuthGuard
 import java.nio.file.Files
 import java.nio.file.Path
@@ -132,10 +134,23 @@ class McpRoutesTest {
         val replacement = root.resolve("replacement.xlsx").also { workbook(it, listOf("ПРИ-101"), "") }
         schedules.upload("Замена", replacement)
         val afterResolve = schedules.mcpFiles().single { it.fileId == old.fileId }
+        val originalWorkbook = schedules.getEditorWorkbook(old.fileId)
         val deleted = call("delete_schedule_file", JsonObject(oldArgs + ("revision" to JsonPrimitive(afterResolve.revision)))).content()
         assertTrue(deleted["deletedFile"]!!.jsonPrimitive.boolean)
+        assertEquals("EMPTY", deleted["file"]!!.jsonObject["status"]!!.jsonPrimitive.content)
         assertTrue(schedules.mcpFiles().none { it.fileId == old.fileId })
+
+        schedules.upload("Старое", oldWorkbook)
+        val reuploaded = schedules.mcpFiles().single { it.name == "Старое" }
+        assertNotEquals(old.fileId, reuploaded.fileId)
+        schedules.loadFiles().getOrThrow()
+        val trash = scheduleView(schedules.files.value, filter = FILTER_DELETED).files.single()
+        assertEquals(old.fileId, trash.fileId)
+        assertEquals("Удалён", trash.statusText)
+
+        schedules.freeFiles(listOf(reuploaded.fileId)).getOrThrow()
         schedules.restore(old.fileId).getOrThrow()
+        assertEquals(originalWorkbook, schedules.getEditorWorkbook(old.fileId))
         assertEquals(listOf("ПРИ-101"), schedules.mcpFiles().single { it.fileId == old.fileId }.groups)
         val restored = schedules.mcpFiles().single { it.fileId == old.fileId }
         val removed = call("delete_schedule_columns", buildJsonObject {

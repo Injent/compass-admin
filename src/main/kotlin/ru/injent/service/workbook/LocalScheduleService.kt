@@ -178,8 +178,7 @@ class LocalScheduleService(
             check(filesLoaded.value) { "Расписание ещё загружается" }
             val key = name.scheduleFileNameKey()
             val active = entries.values.firstOrNull { it.status != FileStatus.EMPTY && it.name.scheduleFileNameKey() == key }
-            val reusable = entries.values.firstOrNull { it.status == FileStatus.EMPTY && it.name.scheduleFileNameKey() == key }
-            val id = active?.id ?: reusable?.id ?: UUID.randomUUID().toString()
+            val id = active?.id ?: UUID.randomUUID().toString()
             progress.value = FileValidationProgress(total = 1)
             try {
                 syncAndPublish(saveIncoming(id, name, file))
@@ -425,7 +424,7 @@ class LocalScheduleService(
             }
         }
 
-    internal suspend fun mcpDeleteFile(fileId: String, revision: String): McpScheduleChange = withScheduleOperation {
+    internal suspend fun mcpTrashFile(fileId: String, revision: String): McpScheduleChange = withScheduleOperation {
         access {
             requireScheduleLoaded()
             val current = activeEntryAtRevision(fileId, revision)

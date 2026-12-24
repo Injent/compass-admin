@@ -110,7 +110,7 @@ fun String.normalizeScheduleFilter(): String =
 
 private fun FileStatus.toText(): String =
     when (this) {
-        FileStatus.EMPTY -> "Свободный слот"
+        FileStatus.EMPTY -> "Удалён"
         FileStatus.PROCESSING -> "Файл обрабатывается"
         FileStatus.VALID -> "Файл проверен"
         FileStatus.INVALID -> "Найдены ошибки"

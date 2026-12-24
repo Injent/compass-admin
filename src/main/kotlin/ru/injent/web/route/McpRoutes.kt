@@ -51,10 +51,11 @@ private val MCP_INSTRUCTIONS = """
     and direct source URL in officialTeacher. If an official search yields no reliable match, use acceptUnverifiedInitials
     to record the surname and initials from the cell. If you cannot access the web, report the lookup as incomplete.
     When correcting a cell, replace the teacher's name with shortName from the selected or saved record.
-    When the user requests duplicate cleanup, call find_duplicate_groups, keep each preferredFileId and call
-    resolve_duplicate_groups for every older file containing a duplicate. Pass the older file's fileId and revision.
-    Inspect deletedColumns and replacements after each call, then run find_duplicate_groups again.
-    A file with no groups or with every group replaced by a newer upload can be moved to trash using delete_schedule_file.
+    When the user requests duplicate cleanup, call find_duplicate_groups and keep each preferredFileId.
+    Use delete_schedule_file to move an entire outdated file to «Удалённые» if it has no groups or all its groups
+    have newer replacements. The user can restore it from that section. When an older file has groups to retain,
+    use resolve_duplicate_groups to remove only the superseded columns. Pass the older file's fileId and revision.
+    Inspect each result, then run find_duplicate_groups again.
     Schedule publication takes place in Compass Admin.
 """.trimIndent()
 
