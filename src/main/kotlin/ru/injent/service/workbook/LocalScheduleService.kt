@@ -568,7 +568,7 @@ class LocalScheduleService(
                     exports[id] = export
                     val source = store.path(entry)
                     if (entry.extension == "xlsx") {
-                        Files.copy(source, export, REPLACE_EXISTING)
+                        copyWithNormalizedXlsxColors(source, export)
                     } else {
                         openWorkbook(source).use { legacy ->
                             XSSFWorkbook().use { converted ->
@@ -595,25 +595,39 @@ class LocalScheduleService(
 
     private fun saveIncoming(id: String, name: String, file: Path): StoredSchedule {
         require(name.isNotBlank()) { "Имя файла расписания пустое" }
-        val now = Clock.System.now()
-        val entry = try {
-            val expected = inspectUpload(file)
-            openWorkbook(file).use { workbook ->
-                val extension = workbook.excelExtension()
-                require(extension == expected) { "Содержимое файла не соответствует формату Excel" }
-                val candidate = StoredSchedule(
-                    id, name, now, now, FileStatus.PROCESSING, UUID.randomUUID().toString(), extension,
-                    fingerprint = "", headers = emptyList(), errors = emptyList(),
-                )
-                validate(workbook, workbook.editorSheets(), candidate)
+        var normalized: Path? = null
+        try {
+            val entry = try {
+                val expected = inspectUpload(file)
+                if (expected == "xlsx") {
+                    val prepared = store.scratch(".xlsx")
+                    normalized = prepared
+                    copyWithNormalizedXlsxColors(file, prepared)
+                }
+                openWorkbook(normalized ?: file).use { workbook ->
+                    val extension = workbook.excelExtension()
+                    require(extension == expected) { "Содержимое файла не соответствует формату Excel" }
+                    val now = Clock.System.now()
+                    val candidate = StoredSchedule(
+                        id, name, now, now, FileStatus.PROCESSING, UUID.randomUUID().toString(), extension,
+                        fingerprint = "", headers = emptyList(), errors = emptyList(),
+                    )
+                    validate(workbook, workbook.editorSheets(), candidate)
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                throw InvalidScheduleWorkbookException("Не удалось прочитать Excel «$name»: ${error.message.orEmpty()}", error)
             }
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            throw InvalidScheduleWorkbookException("Не удалось прочитать Excel «$name»: ${error.message.orEmpty()}", error)
+            persist(entry, entries[id]) { target ->
+                val prepared = normalized
+                if (prepared != null) Files.move(prepared, target, REPLACE_EXISTING)
+                else Files.copy(file, target, REPLACE_EXISTING)
+            }
+            return entry
+        } finally {
+            normalized?.let { Files.deleteIfExists(it) }
         }
-        persist(entry, entries[id]) { target -> Files.copy(file, target, REPLACE_EXISTING) }
-        return entry
     }
 
     private fun validate(workbook: Workbook, sheets: List<PoiSheet>, entry: StoredSchedule): StoredSchedule {

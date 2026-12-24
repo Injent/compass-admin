@@ -61,7 +61,7 @@ internal fun copySheet(
     val drawing by lazy { target.createDrawingPatriarch() }
     fun legacyColor(index: Short): XSSFColor = (source.workbook as HSSFWorkbook)
         .customPalette.getColor(index)?.triplet
-        ?.let { channels -> XSSFColor(ByteArray(3) { channels[it].toByte() }) }
+        ?.let { channels -> XSSFColor(byteArrayOf(-1, channels[0].toByte(), channels[1].toByte(), channels[2].toByte())) }
         ?: XSSFColor(IndexedColors.AUTOMATIC, null)
     fun style(original: CellStyle): CellStyle = styles.getOrPut(original.index.toInt()) {
         workbook.createCellStyle().apply {

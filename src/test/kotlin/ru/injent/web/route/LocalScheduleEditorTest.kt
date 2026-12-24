@@ -13,16 +13,20 @@ import io.ktor.client.request.forms.*
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.*
 import io.ktor.serialization.kotlinx.json.json
+import io.ktor.server.application.call
 import io.ktor.server.application.install
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.server.response.respondText
+import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import io.ktor.server.sse.SSE
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.count
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
@@ -67,11 +71,14 @@ import ru.injent.web.dto.DeleteScheduleRequest
 import ru.injent.web.dto.EditorCellChange
 import ru.injent.web.dto.EditorUpdateRequest
 import ru.injent.web.dto.EditorWorkbook
+import ru.injent.web.dto.ScheduleApprovalState
+import ru.injent.web.dto.ScheduleApprovalStatus
 import ru.injent.web.dto.ScheduleView
 import ru.injent.web.dto.TeacherInput
 import ru.injent.web.middleware.installAuthGuard
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.createTempDirectory
 import kotlin.test.*
 import kotlin.time.Duration.Companion.seconds
@@ -454,6 +461,58 @@ class LocalScheduleEditorTest {
                     }
                 }
             }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `sending all schedules reports Compass detail after one rejected request`() = testApplication {
+        val directory = createTempDirectory("schedule-submit-test-").toFile()
+        try {
+            val database = Database.connect("jdbc:sqlite:${directory.resolve("test.db")}", driver = "org.sqlite.JDBC")
+            transaction(database) { SchemaUtils.create(TeachersTable, ScheduleGroupsTable, ScheduleFileApprovalsTable) }
+            val logger = LoggerFactory.getLogger(javaClass)
+            val service = LocalScheduleService(
+                directory.toPath().resolve("schedules"), logger, Dispatchers.IO,
+                LegendValidator(), LessonValidator(), TeacherValidator(TeacherService(database)),
+                ScheduleGroupService(database), ScheduleChangeTracker(database),
+            )
+            service.loadFiles().getOrThrow()
+            val file = directory.resolve("schedule.xlsx").apply {
+                writeBytes(workbookWithLesson("ПРИ-101", "Математика"))
+            }
+            service.upload("Расписание", file.toPath())
+            val stored = service.files.value.single()
+            assertEquals(FileStatus.VALID, stored.status)
+            service.markScheduleApproved(listOf(stored), setOf(stored.fileId))
+
+            val compassHost = "http://compass.test"
+            val detail = "Не удалось прочитать цвет ячейки"
+            val requests = AtomicInteger()
+            externalServices {
+                hosts(compassHost) {
+                    routing {
+                        post("/uploadNewSchedules") {
+                            requests.incrementAndGet()
+                            call.respondText(
+                                """{"detail":"$detail"}""",
+                                ContentType.Application.Json,
+                                HttpStatusCode.UnprocessableEntity,
+                            )
+                        }
+                    }
+                }
+            }
+
+            val config = AppConfig(GigaChatConfig("", "", 0, ""), CompassApiConfig(compassHost, ""), emptyList())
+            val state = MutableStateFlow(ScheduleApprovalState.running(0))
+            createClient { expectSuccess = true }.use { compassClient ->
+                sendApprovedScheduleFiles(service, config, compassClient, state, logger, sendAllFiles = true)
+            }
+            assertEquals(1, requests.get())
+            assertEquals(ScheduleApprovalStatus.ERROR, state.value.status)
+            assertEquals(detail, state.value.message)
         } finally {
             directory.deleteRecursively()
         }

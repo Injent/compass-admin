@@ -176,7 +176,7 @@ private fun Workbook.copyFont(source: Font, change: FontChange): Font = createFo
     if (this is XSSFFont && source is XSSFFont) {
         ctFont.set(source.ctFont)
         change.color?.let {
-            setColor(if (it == EditorFontColor.RED) XSSFColor(byteArrayOf(-1, 0, 0)) else null)
+            setColor(if (it == EditorFontColor.RED) XSSFColor(byteArrayOf(-1, -1, 0, 0)) else null)
         }
     } else {
         fontName = source.fontName

@@ -36,6 +36,7 @@ import ru.injent.web.dto.EditorUpdateRequest
 import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -64,6 +65,23 @@ class LocalScheduleServiceTest {
             val file = service.files.value.single()
             val cells = service.getEditorWorkbook(file.fileId).sheets.single().cells.sortedBy { it.col }
             assertEquals(listOf(null, null, "#ff0000"), cells.map { it.style?.fontColor })
+
+            fun assertNormalized(workbook: XSSFWorkbook) {
+                val row = workbook.getSheetAt(0).getRow(0)
+                val colors = row.map { workbook.getFontAt(it.cellStyle.fontIndex).ctFont.getColorArray(0) }
+                assertEquals(listOf(false, false, true), colors.map { it.isSetRgb })
+                assertEquals(listOf<Byte>(-1, -1, 0, 0), colors.last().rgb.toList())
+            }
+
+            val store = ScheduleWorkbookStore(root)
+            val stored = store.path(store.readEntries().single())
+            openWorkbook(stored).use { assertNormalized(it as XSSFWorkbook) }
+
+            // An existing revision can still contain the original, unnormalized styles.
+            Files.copy(incoming, stored, REPLACE_EXISTING)
+            val exported = ByteArrayOutputStream()
+            service.exportAsXlsxTo(file.fileId, exported).getOrThrow()
+            XSSFWorkbook(exported.toByteArray().inputStream()).use(::assertNormalized)
         }
     }
 

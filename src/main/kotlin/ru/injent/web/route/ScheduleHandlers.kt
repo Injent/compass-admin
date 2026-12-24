@@ -1,7 +1,9 @@
 package ru.injent.web.route
 
 import io.ktor.client.HttpClient
-import io.ktor.client.plugins.ResponseException
+import io.ktor.client.engine.cio.FailToConnectException
+import io.ktor.client.network.sockets.ConnectTimeoutException
+import io.ktor.client.plugins.expectSuccess
 import io.ktor.client.plugins.timeout
 import io.ktor.client.request.forms.InputProvider
 import io.ktor.client.request.forms.MultiPartFormDataContent
@@ -9,6 +11,7 @@ import io.ktor.client.request.forms.formData
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
+import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.Headers
@@ -22,19 +25,20 @@ import io.ktor.util.logging.Logger
 import io.ktor.utils.io.jvm.javaio.toInputStream
 import io.ktor.utils.io.streams.asInput
 import kotlinx.coroutines.CancellationException
-import java.io.File
-import java.nio.file.Files
-import java.nio.file.Path
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import ru.injent.domain.FileStatus
 import ru.injent.domain.ScheduleFile
 import ru.injent.service.config.AppConfig
 import ru.injent.service.config.CompassApiConfig
-import ru.injent.service.workbook.LocalScheduleService
 import ru.injent.service.workbook.InvalidScheduleWorkbookException
+import ru.injent.service.workbook.LocalScheduleService
 import ru.injent.service.workbook.MAX_INPUT_BYTES
 import ru.injent.util.XlsxContentType
 import ru.injent.util.ensureXlsxExtension
@@ -46,6 +50,14 @@ import ru.injent.web.dto.CompassApiResponse
 import ru.injent.web.dto.ScheduleApprovalState
 import ru.injent.web.dto.ScheduleApprovalStatus
 import ru.injent.web.dto.UploadResult
+import java.io.File
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.UnknownHostException
+import java.nio.channels.UnresolvedAddressException
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
@@ -91,7 +103,7 @@ suspend fun sendApprovedScheduleFiles(
         var scheduleResponse: CompassApiResponse? = null
         if (filesToSend.isNotEmpty()) {
             scheduleResponse = scheduleService.withXlsxExports(filesToSend.map { it.fileId }) { exports ->
-                sendScheduleWithRetry(appConfig, httpClient, filesToSend, exports, logger)
+                sendScheduleWithRetry(appConfig, httpClient, filesToSend, exports)
             }
         }
 
@@ -140,83 +152,43 @@ private suspend fun sendScheduleWithRetry(
     httpClient: HttpClient,
     files: List<ScheduleFile>,
     exports: Map<String, Path>,
-    logger: Logger,
 ): CompassApiResponse {
-    var lastStatus: HttpStatusCode? = null
-    var lastError: Throwable? = null
-    var lastResponseBody: String? = null
-
-    repeat(SCHEDULE_SEND_MAX_ATTEMPTS) { attempt ->
-        try {
-            logger.info("Schedule submission attempt ${attempt + 1} of $SCHEDULE_SEND_MAX_ATTEMPTS")
-            val response = httpClient.post(appConfig.compassApiConfig.approveScheduleUrl()) {
-                header(HttpHeaders.Authorization, "Bearer ${appConfig.compassApiConfig.apiKey}")
-                timeout {
-                    // Сервер обрабатывает расписание до 15 минут; оставляем запас на передачу файлов.
-                    requestTimeoutMillis = 20.minutes.inWholeMilliseconds
-                    socketTimeoutMillis = 20.minutes.inWholeMilliseconds
-                    connectTimeoutMillis = 10_000
-                }
-                setBody(
-                    MultiPartFormDataContent(
-                        formData {
-                            files.forEach { file ->
-                                val fileName = file.name.ensureXlsxExtension()
-                                append(
-                                    "files",
-                                    InputProvider {
-                                        Files.newInputStream(exports.getValue(file.fileId)).asInput()
-                                    },
-                                    Headers.build {
-                                        append(HttpHeaders.ContentDisposition, multipartFileDisposition("files", fileName))
-                                        append(HttpHeaders.ContentType, XlsxContentType.toString())
-                                    }
-                                )
-                            }
+    val response = retryCompassConnection(SCHEDULE_SEND_MAX_ATTEMPTS, SCHEDULE_SEND_RETRY_DELAY) {
+        httpClient.post(appConfig.compassApiConfig.approveScheduleUrl()) {
+            expectSuccess = false
+            header(HttpHeaders.Authorization, "Bearer ${appConfig.compassApiConfig.apiKey}")
+            timeout {
+                // Сервер обрабатывает расписание до 15 минут; оставляем запас на передачу файлов.
+                requestTimeoutMillis = 20.minutes.inWholeMilliseconds
+                socketTimeoutMillis = 20.minutes.inWholeMilliseconds
+                connectTimeoutMillis = 10_000
+            }
+            setBody(
+                MultiPartFormDataContent(
+                    formData {
+                        files.forEach { file ->
+                            val fileName = file.name.ensureXlsxExtension()
+                            append(
+                                "files",
+                                InputProvider {
+                                    Files.newInputStream(exports.getValue(file.fileId)).asInput()
+                                },
+                                Headers.build {
+                                    append(HttpHeaders.ContentDisposition, multipartFileDisposition("files", fileName))
+                                    append(HttpHeaders.ContentType, XlsxContentType.toString())
+                                }
+                            )
                         }
-                    )
+                    }
                 )
-            }
-            val responseBody = response.bodyAsText()
-            if (response.status.value in 200..299) {
-                return CompassApiResponse(response.status, responseBody)
-            }
-
-            lastStatus = response.status
-            lastResponseBody = responseBody
-            logger.warn(
-                "Schedule submission attempt ${attempt + 1} failed: " +
-                    "status=${response.status.value}, response=${responseBody.toLogText()}"
             )
-        } catch (error: ResponseException) {
-            lastStatus = error.response.status
-            lastError = error
-            lastResponseBody = error.response.bodyAsText()
-            logger.warn(
-                "Schedule submission attempt ${attempt + 1} failed: " +
-                    "status=${error.response.status.value}, response=${lastResponseBody.toLogText()}"
-            )
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Throwable) {
-            lastError = error
-            logger.warn("Schedule submission attempt ${attempt + 1} failed: ${error.message}")
-        }
-
-        if (attempt < SCHEDULE_SEND_MAX_ATTEMPTS - 1) {
-            delay(SCHEDULE_SEND_RETRY_DELAY)
         }
     }
-
-    val reason = lastStatus
-        ?.let { status -> "статус ${status.value}" }
-        ?: lastError?.message
-        ?: "неизвестная ошибка"
-    val responseDetails = lastResponseBody
-        ?.takeIf(String::isNotBlank)
-        ?.let { body -> ", response=${body.toLogText()}" }
-        .orEmpty()
-    error("Не удалось отправить расписание после $SCHEDULE_SEND_MAX_ATTEMPTS попыток: $reason$responseDetails")
+    val body = response.bodyAsText()
+    if (response.status.value !in 200..299) {
+        error(compassError("Не удалось отправить расписание", response.status, body))
+    }
+    return CompassApiResponse(response.status, body)
 }
 
 private suspend fun sendRemovedGroupsWithRetry(
@@ -224,48 +196,55 @@ private suspend fun sendRemovedGroupsWithRetry(
     httpClient: HttpClient,
     normalizedGroupNames: List<String>,
 ): CompassApiResponse {
-    var lastStatus: HttpStatusCode? = null
-    var lastError: Throwable? = null
-    var lastResponseBody: String? = null
-
-    repeat(REMOVE_GROUPS_MAX_ATTEMPTS) { attempt ->
-        try {
-            val response = httpClient.post(appConfig.compassApiConfig.removeGroupsUrl()) {
-                header(HttpHeaders.Authorization, "Bearer ${appConfig.compassApiConfig.apiKey}")
-                contentType(ContentType.Application.Json)
-                setBody(normalizedGroupNames)
-            }
-            val responseBody = response.bodyAsText()
-
-            if (response.status == HttpStatusCode.OK) {
-                return CompassApiResponse(response.status, responseBody)
-            }
-            lastStatus = response.status
-            lastResponseBody = responseBody
-        } catch (error: ResponseException) {
-            lastStatus = error.response.status
-            lastError = error
-            lastResponseBody = error.response.bodyAsText()
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Throwable) {
-            lastError = error
-        }
-
-        if (attempt < REMOVE_GROUPS_MAX_ATTEMPTS - 1) {
-            delay(REMOVE_GROUPS_RETRY_DELAY)
+    val response = retryCompassConnection(REMOVE_GROUPS_MAX_ATTEMPTS, REMOVE_GROUPS_RETRY_DELAY) {
+        httpClient.post(appConfig.compassApiConfig.removeGroupsUrl()) {
+            expectSuccess = false
+            header(HttpHeaders.Authorization, "Bearer ${appConfig.compassApiConfig.apiKey}")
+            contentType(ContentType.Application.Json)
+            setBody(normalizedGroupNames)
         }
     }
+    val body = response.bodyAsText()
+    if (response.status != HttpStatusCode.OK) {
+        error(compassError("Не удалось удалить группы в Compass", response.status, body))
+    }
+    return CompassApiResponse(response.status, body)
+}
 
-    val reason = lastStatus
-        ?.let { status -> "статус ${status.value}" }
-        ?: lastError?.message
-        ?: "неизвестная ошибка"
-    val responseDetails = lastResponseBody
-        ?.takeIf(String::isNotBlank)
-        ?.let { body -> ", response=${body.toLogText()}" }
-        .orEmpty()
-    error("Не удалось удалить группы в Compass: $reason$responseDetails")
+private suspend fun retryCompassConnection(
+    maxAttempts: Int,
+    retryDelay: Duration,
+    request: suspend () -> HttpResponse,
+): HttpResponse {
+    for (attempt in 1 until maxAttempts) {
+        try {
+            return request()
+        } catch (error: Exception) {
+            when (error) {
+                is ConnectTimeoutException, is FailToConnectException, is ConnectException,
+                is NoRouteToHostException, is UnknownHostException, is UnresolvedAddressException -> delay(retryDelay)
+                else -> throw error
+            }
+        }
+    }
+    return request()
+}
+
+private fun compassError(action: String, status: HttpStatusCode, body: String): String {
+    val detail = try {
+        (Json.parseToJsonElement(body) as? JsonObject)?.get("detail")
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+    val message = when (detail) {
+        null, JsonNull -> null
+        is JsonPrimitive -> detail.content
+        else -> detail.toString()
+    }
+    if (!message.isNullOrBlank()) return message
+
+    val responseText = body.takeIf(String::isNotBlank)?.let { ", ${it.toLogText()}" }.orEmpty()
+    return "$action (HTTP ${status.value})$responseText"
 }
 
 internal data class PendingScheduleFile(val name: String, val content: File)
